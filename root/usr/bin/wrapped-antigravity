@@ -22,7 +22,25 @@ log() {
 }
 
 is_running() {
-  pgrep -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1
+  pgrep -f '/usr/share/antigravity/' >/dev/null 2>&1
+}
+
+stop_antigravity() {
+  if ! is_running; then
+    return 0
+  fi
+  pkill -TERM -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do
+    if ! is_running; then
+      return 0
+    fi
+    sleep 1
+  done
+  if is_running; then
+    log "Erzwinge Beendigung verbliebener Prozesse (SIGKILL)..."
+    pkill -KILL -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
+    sleep 1
+  fi
 }
 
 cleanup_locks() {
@@ -35,24 +53,29 @@ cleanup_locks() {
     "${ALT_DATA_DIR}/SingletonSocket"
 }
 
-# Optionales --restart Argument (z. B. aus dem Openbox-Rechtsklickmenü)
-if [ "${1:-}" = "--restart" ]; then
+reset_workspace_state() {
+  log "Setze letzten Workspace-/Session-State zurück (Login, Extensions & Runtimes bleiben erhalten)..."
+  rm -rf \
+    "${DATA_DIR}/Backups" \
+    "${DATA_DIR}/User/workspaceStorage"
+  if [ -f "${DATA_DIR}/User/globalStorage/storage.json" ]; then
+    mv -f \
+      "${DATA_DIR}/User/globalStorage/storage.json" \
+      "${DATA_DIR}/User/globalStorage/storage.json.bak"
+  fi
+}
+
+# Optionale Steuer-Argumente (--restart / --reset-workspace)
+if [ "${1:-}" = "--reset-workspace" ]; then
+  shift
+  log "Workspace-Reset angefordert – beende laufende Antigravity-Prozesse..."
+  stop_antigravity
+  cleanup_locks
+  reset_workspace_state
+elif [ "${1:-}" = "--restart" ]; then
   shift
   log "Neustart angefordert – beende laufende Antigravity-Prozesse..."
-  if is_running; then
-    pkill -TERM -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1 || true
-    for _ in 1 2 3 4 5; do
-      if ! is_running; then
-        break
-      fi
-      sleep 1
-    done
-    if is_running; then
-      log "Erzwinge Beendigung verbliebener Prozesse (SIGKILL)..."
-      pkill -KILL -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1 || true
-      sleep 1
-    fi
-  fi
+  stop_antigravity
 fi
 
 # Verwaiste Singleton-Lockfiles bereinigen, wenn keine Instanz läuft

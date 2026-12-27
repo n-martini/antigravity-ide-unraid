@@ -64,6 +64,7 @@ jobs:
             root/usr/bin/google-chrome-stable
             root/usr/bin/wrapped-chrome
             root/usr/bin/wrapped-antigravity
+            root/usr/bin/ide-reset-workspace
             root/usr/bin/apply-keyboard-layout
             root/etc/s6-overlay/s6-rc.d/init-antigravity-setup/run
             root/etc/s6-overlay/s6-rc.d/init-antigravity-apt/run
@@ -80,7 +81,7 @@ jobs:
       - name: Validate XML and JSON files
         run: |
           xmllint --noout unraid/antigravity.xml root/defaults/menu.xml root/defaults/menu_wayland.xml
-          jq empty root/defaults/antigravity/argv.json
+          jq empty root/defaults/antigravity/argv.json root/defaults/antigravity/settings.json
           echo "OK: All XML and JSON files are valid."
 
   build-and-push:

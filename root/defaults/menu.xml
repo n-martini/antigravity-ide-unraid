@@ -11,6 +11,11 @@
         <command>/usr/bin/wrapped-antigravity --restart</command>
       </action>
     </item>
+    <item label="Antigravity zurücksetzen (Workspace)" icon="/usr/share/selkies/www/icon.png">
+      <action name="Execute">
+        <command>/usr/bin/ide-reset-workspace</command>
+      </action>
+    </item>
     <item label="Terminal öffnen" icon="/usr/share/pixmaps/xterm-color_48x48.xpm">
       <action name="Execute">
         <command>/usr/bin/xterm -fa "JetBrains Mono" -fs 11 -e /bin/bash -l</command>

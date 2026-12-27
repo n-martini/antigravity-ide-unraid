@@ -135,6 +135,7 @@ RUN set -euo pipefail \
         /usr/bin/google-chrome-stable \
         /usr/bin/wrapped-chrome \
         /usr/bin/wrapped-antigravity \
+        /usr/bin/ide-reset-workspace \
         /usr/bin/apply-keyboard-layout \
         /defaults/autostart \
         /defaults/autostart_wayland \

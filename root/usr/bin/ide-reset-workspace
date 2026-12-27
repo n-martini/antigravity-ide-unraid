@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Beendet Antigravity sauber, setzt nur den letzten Workspace-/Session-State zurück
+# (Login, Extensions, settings.json & mise/uv-Runtimes bleiben vollständig erhalten!)
+# und startet Antigravity wieder im konfigurierten WORKSPACE_DIR.
+exec /usr/bin/wrapped-antigravity --reset-workspace "$@"

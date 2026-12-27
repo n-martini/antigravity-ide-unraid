@@ -221,8 +221,13 @@ Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/d
 - Alle Aufrufe von `/usr/bin/google-chrome-stable` werden automatisch über einen Wrapper mit `--no-sandbox --password-store=basic` ausgeführt.
 - Prüfe, ob `/config/.antigravity/argv.json` den Eintrag `"password-store": "basic"` enthält.
 
-### IDE neu starten, Lockfiles & Logs
-- **Rechtsklick auf den Desktop → „Antigravity neu starten“** beendet hängende Prozesse sauber, bereinigt `SingletonLock`/`SingletonCookie`/`SingletonSocket` und startet die IDE neu.
+### IDE neu starten, eingefrorener Ordner-Dialog, Lockfiles & Logs
+- Standardmäßig ist `"window.dialogStyle": "custom"` in `/config/antigravity-data/User/settings.json` gesetzt, um Freezes des nativen GTK-Ordnerdialogs im Container zu verhindern.
+- **Rechtsklick auf den Desktop → „Antigravity neu starten“** beendet alle Antigravity-/Electron-Prozesse sauber, bereinigt `SingletonLock`/`SingletonCookie`/`SingletonSocket` und startet die IDE neu.
+- **Rechtsklick auf den Desktop → „Antigravity zurücksetzen (Workspace)“** (oder per Unraid-Konsole) setzt nur den zuletzt geöffneten Workspace-/Session-State zurück – Login, Extensions, `settings.json` und `mise`/`uv`-Runtimes bleiben vollständig erhalten:
+  ```bash
+  docker exec -d -u abc -e DISPLAY=:1 antigravity-ide /usr/bin/ide-reset-workspace
+  ```
 - Diagnoselogs:
   - Container-/Init-Logs: `docker logs antigravity-ide`
   - IDE-Startlog: `/config/.local/state/antigravity/launch.log`

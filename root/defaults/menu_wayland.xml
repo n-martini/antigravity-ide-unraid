@@ -11,6 +11,11 @@
         <command>/usr/bin/wrapped-antigravity --restart</command>
       </action>
     </item>
+    <item label="Antigravity zurücksetzen (Workspace)" icon="/usr/share/selkies/www/icon.png">
+      <action name="Execute">
+        <command>/usr/bin/ide-reset-workspace</command>
+      </action>
+    </item>
     <item label="Terminal öffnen" icon="/usr/share/icons/hicolor/48x48/apps/foot.png">
       <action name="Execute">
         <command>/usr/bin/foot -e /bin/bash -l</command>

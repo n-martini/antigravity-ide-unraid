@@ -221,8 +221,13 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
 - All calls to `/usr/bin/google-chrome-stable` are wrapped with `--no-sandbox --password-store=basic`.
 - Verify `/config/.antigravity/argv.json` contains `"password-store": "basic"`.
 
-### Restarting the IDE, Lockfiles & Logs
-- **Right-click on desktop → "Antigravity neu starten"** cleanly stops hung processes, clears `SingletonLock` / `SingletonCookie` / `SingletonSocket`, and relaunches the IDE.
+### Restarting the IDE, Frozen Folder Dialog, Lockfiles & Logs
+- By default, `"window.dialogStyle": "custom"` is configured in `/config/antigravity-data/User/settings.json` to prevent native GTK folder-dialog freezes inside containers.
+- **Right-click on desktop → "Antigravity neu starten"** cleanly stops all Antigravity/Electron processes, clears `SingletonLock` / `SingletonCookie` / `SingletonSocket`, and relaunches the IDE.
+- **Right-click on desktop → "Antigravity zurücksetzen (Workspace)"** (or run from Unraid/host terminal) resets only the last opened workspace/session state while keeping login, extensions, `settings.json`, and `mise`/`uv` runtimes intact:
+  ```bash
+  docker exec -d -u abc -e DISPLAY=:1 antigravity-ide /usr/bin/ide-reset-workspace
+  ```
 - Logs:
   - Container/init logs: `docker logs antigravity-ide`
   - IDE launch log: `/config/.local/state/antigravity/launch.log`

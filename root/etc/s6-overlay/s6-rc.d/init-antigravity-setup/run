@@ -26,6 +26,7 @@ log "Prüfe persistente Verzeichnisstruktur unter /config..."
 PERSISTENT_DIRS=(
   "/config/.antigravity"
   "/config/antigravity-data"
+  "/config/antigravity-data/User"
   "/config/antigravity-extensions"
   "/config/.local"
   "/config/.local/bin"
@@ -94,6 +95,25 @@ if [ "$(stat -c '%u:%g' "${ARGV_JSON}" 2>/dev/null || echo '')" != "${ABC_UID}:$
   chown "${ABC_UID}:${ABC_GID}" "${ARGV_JSON}"
 fi
 
+# settings.json mit window.dialogStyle="custom" gegen GTK-Ordnerdialog-Freezes sicherstellen
+SETTINGS_JSON="/config/antigravity-data/User/settings.json"
+if [ ! -f "${SETTINGS_JSON}" ]; then
+  cp /defaults/antigravity/settings.json "${SETTINGS_JSON}"
+  log "Standard-settings.json (window.dialogStyle=custom) nach ${SETTINGS_JSON} kopiert."
+elif ! grep -q '"window.dialogStyle"' "${SETTINGS_JSON}" 2>/dev/null; then
+  TMP_SETTINGS="$(mktemp)"
+  if command -v jq >/dev/null 2>&1 && jq '. + {"window.dialogStyle": "custom"}' "${SETTINGS_JSON}" >"${TMP_SETTINGS}" 2>/dev/null; then
+    mv "${TMP_SETTINGS}" "${SETTINGS_JSON}"
+    log "window.dialogStyle=custom in bestehende ${SETTINGS_JSON} ergänzt."
+  else
+    rm -f "${TMP_SETTINGS}"
+    log "HINWEIS: Bestehende ${SETTINGS_JSON} konnte nicht automatisch ergänzt werden (evtl. JSONC-Kommentare). Bitte manuell \"window.dialogStyle\": \"custom\" setzen."
+  fi
+fi
+if [ -f "${SETTINGS_JSON}" ] && [ "$(stat -c '%u:%g' "${SETTINGS_JSON}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
+  chown "${ABC_UID}:${ABC_GID}" "${SETTINGS_JSON}"
+fi
+
 # Openbox-/labwc-Autostart & Menü pflegen (Migration alter Chrome-only-Defaults)
 migrate_desktop_config() {
   local conf_dir="$1"
@@ -127,11 +147,11 @@ migrate_desktop_config() {
     cp "${def_menu}" "${menu}"
     chown "${ABC_UID}:${ABC_GID}" "${menu}"
     log "Menü nach ${menu} kopiert."
-  elif ! grep -q "wrapped-antigravity" "${menu}" 2>/dev/null; then
+  elif ! grep -q "wrapped-antigravity" "${menu}" 2>/dev/null || ! grep -q "ide-reset-workspace" "${menu}" 2>/dev/null; then
     cp "${menu}" "${menu}.bak"
     cp "${def_menu}" "${menu}"
     chown "${ABC_UID}:${ABC_GID}" "${menu}" "${menu}.bak"
-    log "Älteres Menü gesichert und um Antigravity-Einträge ergänzt (${menu})."
+    log "Älteres Menü gesichert und auf aktuelle Antigravity-Einträge aktualisiert (${menu})."
   fi
 }
 
