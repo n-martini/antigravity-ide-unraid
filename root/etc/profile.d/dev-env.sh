@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Persistente Entwickler-Umgebung für Antigravity IDE (alle Tool-Pfade unter /config)
 # POSIX-/sh-kompatibel und sicher unter `set -u`.
 
@@ -32,6 +33,7 @@ export PATH
 unset -f _ag_prepend_path
 
 # Interaktive Bash-Shells aktivieren mise dynamisch
+# shellcheck disable=SC3028
 if [ -n "${BASH_VERSION:-}" ]; then
   case "$-" in
     *i*)
