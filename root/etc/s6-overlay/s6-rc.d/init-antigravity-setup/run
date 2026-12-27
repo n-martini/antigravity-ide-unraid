@@ -115,6 +115,12 @@ migrate_desktop_config() {
     chmod 755 "${autostart}"
     chown "${ABC_UID}:${ABC_GID}" "${autostart}" "${autostart}.bak"
     log "Älteren Chrome-Autostart gesichert und auf wrapped-antigravity migriert (${autostart})."
+  elif grep -q "set -euo pipefail" "${autostart}" 2>/dev/null; then
+    cp "${autostart}" "${autostart}.bak"
+    cp "${def_autostart}" "${autostart}"
+    chmod 755 "${autostart}"
+    chown "${ABC_UID}:${ABC_GID}" "${autostart}" "${autostart}.bak"
+    log "Inkompatiblen Bash-Autostart (set -euo pipefail) gesichert und auf POSIX-sh migriert (${autostart})."
   fi
 
   if [ ! -f "${menu}" ]; then
