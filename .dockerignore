@@ -6,7 +6,8 @@ unraid
 config
 workspace
 docker-compose.yml
-README.md
+docs
+README*.md
 .env
 .env.*
 .DS_Store

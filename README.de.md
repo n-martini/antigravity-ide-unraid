@@ -1,0 +1,59 @@
+# Antigravity IDE – Self-Hosted für Unraid
+
+🌐 [English](README.md) | **Deutsch**
+
+Ein produktionsreifes Docker-Image, das die **Antigravity IDE** über **Selkies WebRTC** (Openbox) direkt im Browser bereitstellt – speziell optimiert für **Unraid** mit persistenten Entwickler-Runtimes und automatischen GHCR-Builds.
+
+Das Image basiert auf `lscr.io/linuxserver/chrome:latest` (`--platform=linux/amd64`) und orientiert sich für das Antigravity-APT-Setup und das Chrome-Wrapping an [`runzhliu/docker-antigravity`](https://github.com/runzhliu/docker-antigravity), verzichtet aber bewusst auf den Certbot-Zwang auf Port 80/443.
+
+---
+
+## Features
+
+- **Direkt im Browser nutzbar:** Openbox + Selkies WebRTC (`3001` HTTPS für direkten LAN-Zugriff inkl. Clipboard-API, `3000` HTTP für Reverse Proxies).
+- **Optimiert für Unraid:** `PUID=99`, `PGID=100`, `--shm-size=2g`, kein rekursives `chown` über `/workspace`.
+- **Persistente Runtimes (`mise` & `uv`):** Alle Sprachen, Virtual Environments, Extensions, Browserdaten und Caches liegen unter `/config` und überleben Container-Updates.
+- **Deklaratives Setup:** Sprachen per `DEV_RUNTIMES="python@3.12,node@lts"`, zusätzliche Systempakete per `EXTRA_APT_PACKAGES` oder `/config/apt-packages.txt`.
+- **Stabile Docker-Wrapper:** `--no-sandbox` + `"password-store": "basic"` für zuverlässige OAuth-Logins über Chrome, Lockfile-Bereinigung, automatische `/dev/dri`-Erkennung und `/dev/shm`-Schutz.
+- **Lokalisierung:** Unterstützt `TZ` (Default `Europe/Berlin`) und `KEYBOARD_LAYOUT` (z. B. `de`, `de:nodeadkeys`).
+- **Automatische Updates:** Wöchentliche GitHub-Actions-Builds auf `ghcr.io/n-martini/antigravity-ide-unraid:latest`.
+
+---
+
+## Schnellstart
+
+### Unraid (3 Schritte)
+
+1. Template in der Unraid-Konsole herunterladen:
+   ```bash
+   mkdir -p /boot/config/plugins/dockerMan/templates-user
+   curl -fsSL "https://raw.githubusercontent.com/n-martini/antigravity-ide-unraid/main/unraid/antigravity.xml" \
+     -o /boot/config/plugins/dockerMan/templates-user/my-antigravity-ide.xml
+   ```
+2. **Docker → Add Container** öffnen, das Template **`antigravity-ide`** auswählen, Pfade/Zugangsdaten prüfen und **Apply** klicken.
+3. **`https://<UNRAID-IP>:3001/`** im Browser öffnen.
+
+👉 Ausführliche Anleitung: **[Unraid Quick Setup (Deutsch)](docs/UNRAID_QUICK_SETUP.de.md)** ([English](docs/UNRAID_QUICK_SETUP.md))
+
+### Docker Compose
+
+```bash
+docker compose up -d
+```
+
+Alle Optionen (inkl. auskommentierter Blöcke für `/dev/dri`, NVIDIA GPU und `/var/run/docker.sock`) stehen in [docker-compose.yml](docker-compose.yml).
+
+---
+
+## Dokumentation
+
+| Leitfaden | Deutsch | English |
+| --- | --- | --- |
+| **Unraid Schnellstart** | [docs/UNRAID_QUICK_SETUP.de.md](docs/UNRAID_QUICK_SETUP.de.md) | [docs/UNRAID_QUICK_SETUP.md](docs/UNRAID_QUICK_SETUP.md) |
+| **Architektur, Reverse Proxy, Runtimes & Troubleshooting** | [docs/ADVANCED.de.md](docs/ADVANCED.de.md) | [docs/ADVANCED.md](docs/ADVANCED.md) |
+
+---
+
+## Lizenz
+
+MIT — orientiert am Referenz-Projekt [`runzhliu/docker-antigravity`](https://github.com/runzhliu/docker-antigravity).

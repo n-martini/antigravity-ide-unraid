@@ -1,0 +1,243 @@
+# Erweiterte Dokumentation
+
+🌐 [English](ADVANCED.md) | **Deutsch** · [← Zurück zur README](../README.de.md) · [Unraid Schnellstart](UNRAID_QUICK_SETUP.de.md)
+
+Technische Referenz zu Architektur, persistenten Pfaden, Reverse Proxy, Entwickler-Runtimes, GPU-Passthrough, Troubleshooting und eigenen GHCR-Builds.
+
+## Inhaltsverzeichnis
+
+1. [Architektur](#architektur)
+2. [Persistente Verzeichnisse & Umgebungsvariablen](#persistente-verzeichnisse--umgebungsvariablen)
+3. [Reverse Proxy (Nginx Proxy Manager & Co.)](#reverse-proxy-nginx-proxy-manager--co)
+4. [Entwickler-Runtimes & Tooling (`mise`, `uv`, APT, Docker CLI)](#entwickler-runtimes--tooling-mise-uv-apt-docker-cli)
+5. [GPU-Passthrough (`/dev/dri` & NVIDIA)](#gpu-passthrough-devdri--nvidia)
+6. [Troubleshooting](#troubleshooting)
+7. [Eigenes Fork / GHCR-Build einrichten](#eigenes-fork--ghcr-build-einrichten)
+
+---
+
+## Architektur
+
+```mermaid
+flowchart LR
+    Browser["Browser (HTTPS / WebRTC)"] -->|"Port 3001 (LAN)"| Nginx["Container nginx\n(HTTP 3000 / HTTPS 3001)"]
+    RP["Reverse Proxy\n(NPM / SWAG / Traefik / Caddy)"] -->|"Port 3000 (HTTP + WS)"| Nginx
+    Nginx --> Selkies["Selkies WebRTC\n(Openbox + Xvfb)"]
+    Selkies --> IDE["wrapped-antigravity\n(/workspace)"]
+    Selkies --> Chrome["wrapped-chrome\n(OAuth / Preview)"]
+    Init["s6-overlay Init\n1. setup · 2. apt · 3. runtimes"] --> Config["/config\n(Appdata & Runtimes)"]
+    IDE --> Config
+    IDE --> Workspace["/workspace\n(Projekte)"]
+```
+
+- **s6-overlay v3 Integration:** Eigene Init-Services laufen sauber zwischen `init-config` und `init-config-end` (`init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). Nutzer-Mounts auf `/custom-cont-init.d` werden niemals überschrieben.
+- **Hinweis zu `PIXELFLUX_WAYLAND`:** Standardmäßig ist `PIXELFLUX_WAYLAND=false` gesetzt, damit der bewährte **Openbox + Xvfb + Selkies**-Stack läuft (volle Kompatibilität mit Rechtsklickmenü, `setxkbmap`, Clipboard und Electron). Bei Bedarf kannst du `PIXELFLUX_WAYLAND=true` aktivieren (`labwc`-Autostart und Menü sind enthalten).
+- **`START_DOCKER=false`:** Deaktiviert den optionalen DinD-Daemon aus dem Baseimage, während die `docker`-CLI für ein optional gemountetes `/var/run/docker.sock` bereitsteht.
+
+---
+
+## Persistente Verzeichnisse & Umgebungsvariablen
+
+Alle folgenden Variablen werden über `/etc/profile.d/dev-env.sh` sowohl in Terminals (Login & Non-Login) als auch direkt für die Antigravity IDE exportiert:
+
+| Variable | Persistenter Pfad | Inhalt |
+| --- | --- | --- |
+| `MISE_DATA_DIR` | `/config/.local/share/mise` | Installierte Runtimes & Shims (`shims/` ist im `PATH`) |
+| `MISE_CONFIG_DIR` | `/config/.config/mise` | Globale `mise`-Konfiguration (`config.toml`) |
+| `MISE_CACHE_DIR` | `/config/.cache/mise` | Download-Cache für `mise` |
+| `UV_CACHE_DIR` | `/config/.cache/uv` | Paket-Cache für `uv` |
+| `UV_PYTHON_INSTALL_DIR` | `/config/.local/share/uv/python` | Durch `uv` installierte Python-Interpreter |
+| `UV_TOOL_DIR` | `/config/.local/share/uv/tools` | Mit `uv tool install` installierte CLI-Tools |
+| `PIP_CACHE_DIR` | `/config/.cache/pip` | Paket-Cache für `pip` |
+| `NPM_CONFIG_CACHE` | `/config/.cache/npm` | Paket-Cache für `npm` |
+| `GOPATH` | `/config/.local/share/go` | Go-Workspace & Binaries (`bin/` im `PATH`) |
+| `CARGO_HOME` | `/config/.local/share/cargo` | Cargo-Crates & Binaries (`bin/` im `PATH`) |
+| `RUSTUP_HOME` | `/config/.local/share/rustup` | Rust-Toolchains |
+
+Zusätzlich liegen dort:
+- `/config/antigravity-data` – IDE-Einstellungen, Workspace-State, Anmeldedaten
+- `/config/antigravity-extensions` – Installierte Extensions
+- `/config/.antigravity/argv.json` – Enthält `"password-store": "basic"` gegen hängende Keyring-Dialoge
+- `/config/.local/state/antigravity/launch.log` – Start- und Diagnose-Log von `wrapped-antigravity`
+- `/config/apt-packages.txt` – Optional: eigene Liste persistenter APT-Pakete (ein Paket pro Zeile, `#` für Kommentare)
+
+---
+
+## Reverse Proxy (Nginx Proxy Manager & Co.)
+
+> **Wichtiger Sicherheitshinweis:** Ohne vorgeschaltete Authentifizierung (Authelia, Authentik, Cloudflare Access, VPN/Tailscale) sollten **`CUSTOM_USER` und `PASSWORD` zwingend gesetzt** sein. Wenn Authentifizierung im Reverse Proxy erfolgt, lasse beide Felder leer, damit kein doppelter Login erscheint.
+
+### Nginx Proxy Manager (NPM)
+
+1. Lege einen neuen **Proxy Host** an:
+   - **Domain Names:** z. B. `ide.example.com`
+   - **Scheme:** `http`
+   - **Forward Hostname / IP:** Unraid-IP oder Container-Name (`antigravity-ide`, falls im selben Docker-Netzwerk)
+   - **Forward Port:** `3000`
+   - **Websockets Support:** **AKTIVIEREN**
+   - **Block Common Exploits:** Aktivieren
+2. Tab **SSL**:
+   - **SSL Certificate:** Let's Encrypt Zertifikat wählen
+   - **Force SSL:** Aktivieren
+   - **HTTP/2 Support:** Aktivieren
+3. Tab **Advanced → Custom Nginx Configuration:**
+
+```nginx
+# Selkies WebRTC / WebSocket-Optimierungen
+client_max_body_size 100M;
+proxy_buffering off;
+proxy_request_buffering off;
+proxy_http_version 1.1;
+
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+
+# Lange Timeouts, damit die IDE-Session nicht abbricht
+proxy_read_timeout 3600s;
+proxy_send_timeout 3600s;
+proxy_connect_timeout 60s;
+```
+
+### SWAG / Traefik / Caddy
+
+- Upstream ist immer **HTTP auf Port `3000`**.
+- **WebSocket-Upgrades** aktivieren, **`proxy_buffering off`** setzen und lange Read-/Send-Timeouts (`3600s`) verwenden.
+- Bei vertrauenswürdigem HTTPS funktioniert die **Browser-Clipboard-API** sofort ohne Zertifikatswarnung.
+
+---
+
+## Entwickler-Runtimes & Tooling (`mise`, `uv`, APT, Docker CLI)
+
+### 1. Deklarative Runtimes über `DEV_RUNTIMES`
+
+Kommagetrennte Liste aus `tool@version`-Einträgen:
+
+```text
+python@3.12,node@lts,go@latest,rust@stable
+```
+
+- Wird beim Start idempotent als User `abc` nach `/config/.local/share/mise` installiert.
+- Bereits installierte und global aktive Versionen werden übersprungen.
+- Auf `none` oder leer setzen, um die automatische Installation zu deaktivieren.
+
+### 2. Manuell mit `mise` im IDE-Terminal arbeiten
+
+```bash
+# Verfügbare Versionen anzeigen
+mise ls-remote python
+mise ls-remote node
+
+# Global installieren & aktivieren (persistent unter /config)
+mise use -g python@3.13
+mise use -g go@1.24
+
+# Projektlokale Version (.mise.toml im Projektordner)
+cd /workspace/mein-projekt
+mise use node@22
+
+# Installierte Runtimes anzeigen
+mise ls
+```
+
+### 3. Python-Projekte & Tools mit `uv`
+
+```bash
+# Neues Projekt inkl. Virtual Environment anlegen
+cd /workspace/mein-python-projekt
+uv init
+uv add fastapi uvicorn
+
+# Klassisches venv + Pakete installieren
+uv venv .venv
+source .venv/bin/activate
+uv pip install -r requirements.txt
+
+# Script ausführen oder CLI-Tool global installieren (persistent in /config/.local/share/uv)
+uv run app.py
+uv tool install ruff
+```
+
+> **IDE-Erkennung:** Da `/config/.local/share/mise/shims` und `/config/.local/bin` bereits im `PATH` von `wrapped-antigravity` liegen, erkennen Extensions (z. B. Python) die über `mise` und `uv` installierten Interpreter automatisch.
+
+### 4. Zusätzliche Systempakete (APT)
+
+Systempakete überleben Container-Updates auf zwei Wegen:
+1. Per ENV-Variable: `EXTRA_APT_PACKAGES="ffmpeg libgl1 graphviz"`
+2. Per Datei `/config/apt-packages.txt`:
+   ```text
+   # Medien- & Grafik-Bibliotheken
+   ffmpeg
+   libgl1
+   # Datenbank-Client
+   postgresql-client
+   ```
+
+Bereits installierte Pakete werden bei jedem Neustart übersprungen.
+
+### 5. Optionaler Host-Docker-Socket
+
+Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/docker.sock:/var/run/docker.sock` gemountet wird, erkennt `init-antigravity-setup` die Gruppen-GID automatisch und fügt den User `abc` der passenden Gruppe hinzu.
+
+> **Sicherheitshinweis:** Ein gemounteter `docker.sock` entspricht effektiv Root-Rechten auf dem Unraid-Host. Nur aktivieren, wenn es wirklich benötigt wird.
+
+---
+
+## GPU-Passthrough (`/dev/dri` & NVIDIA)
+
+- **Intel / AMD iGPU (Unraid):** Im Template unter **GPU Device (`/dev/dri`)** den Wert `/dev/dri` eintragen und optional `DRINODE=/dev/dri/renderD128` setzen.
+- `wrapped-antigravity` aktiviert Hardware-Rendering automatisch nur dann, wenn `/dev/dri/renderD*` oder `/dev/dri/card*` für `abc` les- und schreibbar ist. Andernfalls erfolgt ein sauberer Fallback auf `--disable-gpu` (SwiftShader).
+- Mit `DISABLE_GPU=true` lässt sich Software-Rendering explizit erzwingen.
+- **NVIDIA GPU:** Siehe auskommentierten Block `deploy.resources.reservations.devices` in [docker-compose.yml](../docker-compose.yml) (`nvidia-container-toolkit` erforderlich).
+
+---
+
+## Troubleshooting
+
+### Browser-Warnung bei Port `3001` & Clipboard funktioniert nicht
+- Port `3001` nutzt ein selbstsigniertes LinuxServer-Zertifikat – beim ersten Aufruf im Browser auf **Erweitert → Weiter zu ...** klicken.
+- Moderne Browser erlauben die **Clipboard-API** nur in einem *Secure Context* (`https://` oder `http://localhost`). Nutze daher im LAN Port **`3001` (HTTPS)** oder extern einen Reverse Proxy mit gültigem TLS-Zertifikat.
+
+### Abstürze oder weiße/schwarze Flächen (`--shm-size`)
+- Stelle sicher, dass `--shm-size=2g` gesetzt ist (im Unraid-Template unter **Extra Parameters** bereits voreingestellt).
+- Falls `/dev/shm` kleiner als 256 MB ist, aktiviert `wrapped-antigravity` automatisch `--disable-dev-shm-usage` und protokolliert dies in `/config/.local/state/antigravity/launch.log`.
+
+### Deutsches Tastaturlayout
+- Setze `KEYBOARD_LAYOUT=de` (optional z. B. `de:nodeadkeys` oder `de,us`).
+- Direkt im laufenden Terminal testen:
+  ```bash
+  KEYBOARD_LAYOUT=de /usr/bin/apply-keyboard-layout
+  ```
+- Prüfe bei Bedarf auch den Eingabemodus in der Selkies-Seitenleiste.
+
+### Berechtigungen auf `/workspace` (Unraid Shares)
+- Das Init-Skript führt bewusst **kein rekursives `chown`** auf `/workspace` aus, um große Bestandsprojekte beim Start nicht zu blockieren.
+- Prüfe, dass `PUID=99` und `PGID=100` gesetzt sind und dein Share (z. B. `/mnt/user/projects`) für `nobody:users` beschreibbar ist.
+
+### OAuth-Login öffnet keinen Browser oder Keyring hängt
+- Alle Aufrufe von `/usr/bin/google-chrome-stable` werden automatisch über einen Wrapper mit `--no-sandbox --password-store=basic` ausgeführt.
+- Prüfe, ob `/config/.antigravity/argv.json` den Eintrag `"password-store": "basic"` enthält.
+
+### IDE neu starten, Lockfiles & Logs
+- **Rechtsklick auf den Desktop → „Antigravity neu starten“** beendet hängende Prozesse sauber, bereinigt `SingletonLock`/`SingletonCookie`/`SingletonSocket` und startet die IDE neu.
+- Diagnoselogs:
+  - Container-/Init-Logs: `docker logs antigravity-ide`
+  - IDE-Startlog: `/config/.local/state/antigravity/launch.log`
+
+---
+
+## Eigenes Fork / GHCR-Build einrichten
+
+Wenn du dieses Repository unter deinem eigenen GitHub-Account forkst:
+
+1. Ersetze `n-martini/antigravity-ide-unraid` durch `<DEIN-USER>/<DEIN-REPO>` in:
+   - [Dockerfile](../Dockerfile) (`org.opencontainers.image.source`)
+   - [unraid/antigravity.xml](../unraid/antigravity.xml) (`<Repository>`, `<Support>`, `<Project>`)
+   - [docker-compose.yml](../docker-compose.yml) (`image:`)
+   - Download-URLs in [UNRAID_QUICK_SETUP.md](UNRAID_QUICK_SETUP.md) / [UNRAID_QUICK_SETUP.de.md](UNRAID_QUICK_SETUP.de.md)
+2. Auf GitHub unter **Settings → Actions → General → Workflow permissions** → **Read and write permissions** aktivieren.
+3. Push auf `main` – [build-and-push.yml](../.github/workflows/build-and-push.yml) prüft Skripte/Konfigurationen und veröffentlicht das Image auf GHCR (zusätzlich wöchentlich montags 04:00 UTC).
+4. Das fertige Package unter **Package settings** auf **Public** stellen.
