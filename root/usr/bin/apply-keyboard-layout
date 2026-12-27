@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RAW_LAYOUT="${KEYBOARD_LAYOUT:-}"
+
+if [ -z "${RAW_LAYOUT}" ]; then
+  exit 0
+fi
+
+if [ -z "${DISPLAY:-}" ]; then
+  exit 0
+fi
+
+if ! command -v setxkbmap >/dev/null 2>&1; then
+  exit 0
+fi
+
+# Format: "de", "de,us" oder "de:nodeadkeys"
+LAYOUT="${RAW_LAYOUT%%:*}"
+VARIANT=""
+if [[ "${RAW_LAYOUT}" == *:* ]]; then
+  VARIANT="${RAW_LAYOUT#*:}"
+fi
+
+if [ -n "${VARIANT}" ]; then
+  setxkbmap -layout "${LAYOUT}" -variant "${VARIANT}"
+else
+  setxkbmap -layout "${LAYOUT}"
+fi

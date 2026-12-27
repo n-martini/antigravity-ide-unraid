@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Persistente Entwickler-Pfade & mise-Shims für alle Wayland-Desktop-Prozesse laden
+if [ -r /etc/profile.d/dev-env.sh ]; then
+  # shellcheck source=/dev/null
+  source /etc/profile.d/dev-env.sh
+fi
+
+# Antigravity IDE maximiert im konfigurierten Workspace starten
+/usr/bin/wrapped-antigravity &

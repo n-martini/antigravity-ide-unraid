@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Stellt sicher, dass jeder Chrome-Aufruf im Container (z. B. xdg-open für OAuth-Login,
+# .desktop-Dateien oder manuelle Aufrufe) ohne Sandbox und ohne blockierenden Keyring startet.
+exec /usr/bin/google-chrome-stable.real \
+  --no-sandbox \
+  --password-store=basic \
+  "$@"

@@ -1,0 +1,59 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+LOG_PREFIX="[init-antigravity-runtimes]"
+log() {
+  echo "${LOG_PREFIX} $*"
+}
+
+RAW_RUNTIMES="${DEV_RUNTIMES:-python@3.12,node@lts}"
+LOWER_RAW="$(printf '%s' "${RAW_RUNTIMES}" | tr '[:upper:]' '[:lower:]' | xargs || true)"
+
+if [ -z "${LOWER_RAW}" ] || [ "${LOWER_RAW}" = "none" ] || [ "${LOWER_RAW}" = "false" ]; then
+  log "DEV_RUNTIMES ist leer oder deaktiviert – überspringe Runtime-Bootstrap."
+  exit 0
+fi
+
+# Persistente Pfade für mise-Aufrufe als User abc sicherstellen
+export HOME="/config"
+if [ -r /etc/profile.d/dev-env.sh ]; then
+  # shellcheck source=/dev/null
+  source /etc/profile.d/dev-env.sh
+fi
+
+if ! command -v mise >/dev/null 2>&1; then
+  log "WARNUNG: mise wurde nicht gefunden – überspringe Runtime-Bootstrap."
+  exit 0
+fi
+
+IFS=',' read -r -a ENTRIES <<<"${RAW_RUNTIMES}"
+INSTALLED_ANY="false"
+
+for raw_entry in "${ENTRIES[@]}"; do
+  spec="$(printf '%s' "${raw_entry}" | xargs || true)"
+  [ -z "${spec}" ] && continue
+
+  tool="${spec%%@*}"
+
+  # Prüfen, ob Tool@Version bereits installiert UND in globaler mise-Config aktiv ist
+  if s6-setuidgid abc mise where "${spec}" >/dev/null 2>&1 && \
+     s6-setuidgid abc mise ls --global --installed 2>/dev/null | awk '{print $1}' | grep -qx "${tool}"; then
+    log "Bereits installiert und aktiv: ${spec}"
+    continue
+  fi
+
+  log "Installiere Runtime via mise: ${spec}"
+  if s6-setuidgid abc mise use -g --yes "${spec}"; then
+    INSTALLED_ANY="true"
+    log "Erfolgreich installiert: ${spec}"
+  else
+    log "WARNUNG: Installation von '${spec}' fehlgeschlagen. Container startet trotzdem."
+  fi
+done
+
+if [ "${INSTALLED_ANY}" = "true" ]; then
+  log "Aktualisiere mise-Shims..."
+  s6-setuidgid abc mise reshim || true
+fi
+
+log "Runtime-Bootstrap abgeschlossen."

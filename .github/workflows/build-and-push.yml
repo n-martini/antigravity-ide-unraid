@@ -1,0 +1,129 @@
+name: Build and Push Docker Image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # Wöchentlich montags um 04:00 UTC für aktuelle Antigravity- & Baseimage-Updates
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  validate:
+    name: Validate Scripts & Configs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck libxml2-utils jq
+
+      - name: Check for CRLF line endings
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          skip = {".git"}
+          bad = []
+          for p in pathlib.Path(".").rglob("*"):
+              if any(part in skip for part in p.parts) or not p.is_file():
+                  continue
+              data = p.read_bytes()
+              if b"\x00" in data:
+                  continue
+              if b"\r" in data:
+                  bad.append(str(p))
+          if bad:
+              print("CRLF detected in:", *bad, sep="\n  ")
+              sys.exit(1)
+          print("OK: All text files use LF line endings.")
+          PY
+
+      - name: Check shell scripts with bash -n and shellcheck
+        run: |
+          SCRIPTS=(
+            root/etc/profile.d/dev-env.sh
+            root/defaults/autostart
+            root/defaults/autostart_wayland
+            root/usr/bin/google-chrome-stable
+            root/usr/bin/wrapped-chrome
+            root/usr/bin/wrapped-antigravity
+            root/usr/bin/apply-keyboard-layout
+            root/etc/s6-overlay/s6-rc.d/init-antigravity-setup/run
+            root/etc/s6-overlay/s6-rc.d/init-antigravity-apt/run
+            root/etc/s6-overlay/s6-rc.d/init-antigravity-runtimes/run
+          )
+          for script in "${SCRIPTS[@]}"; do
+            echo "Checking ${script}..."
+            bash -n "${script}"
+            # with-contenv ist ein s6-overlay Shebang; SC1008/SC2148 nicht relevant
+            shellcheck --severity=warning --exclude=SC1008,SC1091 "${script}"
+          done
+          echo "OK: All shell scripts passed bash -n and shellcheck."
+
+      - name: Validate XML and JSON files
+        run: |
+          xmllint --noout unraid/antigravity.xml root/defaults/menu.xml root/defaults/menu_wayland.xml
+          jq empty root/defaults/antigravity/argv.json
+          echo "OK: All XML and JSON files are valid."
+
+  build-and-push:
+    name: Build & Push to GHCR
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lowercase repository name for GHCR
+        id: repo
+        run: echo "image=${REGISTRY}/$(echo "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

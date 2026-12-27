@@ -1,0 +1,23 @@
+# Erzwingt Unix-Zeilenenden (LF) für Linux-Container, Skripte und Konfigurationsdateien
+* text=auto eol=lf
+
+Dockerfile text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+run text eol=lf
+up text eol=lf
+type text eol=lf
+autostart text eol=lf
+autostart_wayland text eol=lf
+wrapped-* text eol=lf
+google-chrome-stable text eol=lf
+apply-keyboard-layout text eol=lf
+*.xml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+.gitignore text eol=lf
+.dockerignore text eol=lf
+.gitattributes text eol=lf

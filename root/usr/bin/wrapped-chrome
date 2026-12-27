@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BIN="/usr/bin/google-chrome-stable.real"
+USER_DATA_DIR="${HOME:-/config}/.config/google-chrome"
+
+# Verwaiste Singleton-Lockfiles nur entfernen, wenn kein Chrome-Prozess mehr läuft
+if ! pgrep -x chrome >/dev/null 2>&1; then
+  rm -f \
+    "${USER_DATA_DIR}/SingletonLock" \
+    "${USER_DATA_DIR}/SingletonCookie" \
+    "${USER_DATA_DIR}/SingletonSocket"
+fi
+
+EXTRA_FLAGS=()
+
+# GPU-Erkennung: Hardware-Rendering nur nutzen, wenn /dev/dri les- und schreibbar ist
+has_accessible_gpu() {
+  if [ "${DISABLE_GPU:-false}" = "true" ]; then
+    return 1
+  fi
+  local dev
+  for dev in /dev/dri/renderD* /dev/dri/card*; do
+    if [ -e "${dev}" ] && [ -r "${dev}" ] && [ -w "${dev}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! has_accessible_gpu; then
+  EXTRA_FLAGS+=(--disable-gpu)
+fi
+
+# Wayland-Check
+if [ "${PIXELFLUX_WAYLAND:-false}" = "true" ]; then
+  EXTRA_FLAGS+=(--ozone-platform=wayland)
+fi
+
+# Pelorus Accessibility-Unterstützung
+if [ "${PELORUS:-false}" = "true" ]; then
+  EXTRA_FLAGS+=(--force-renderer-accessibility)
+fi
+
+exec "${BIN}" \
+  --no-first-run \
+  --no-sandbox \
+  --password-store=basic \
+  --simulate-outdated-no-au='Tue, 31 Dec 2099 23:59:59 GMT' \
+  --start-maximized \
+  --test-type \
+  --user-data-dir="${USER_DATA_DIR}" \
+  "${EXTRA_FLAGS[@]}" \
+  "$@" >/dev/null 2>&1

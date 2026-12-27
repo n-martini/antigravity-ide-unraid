@@ -1,0 +1,189 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+LOG_PREFIX="[init-antigravity-setup]"
+log() {
+  echo "${LOG_PREFIX} $*"
+}
+
+WORKSPACE="${WORKSPACE_DIR:-/workspace}"
+ABC_UID="$(id -u abc)"
+ABC_GID="$(id -g abc)"
+
+# Eigentümer nur anpassen, wenn noch nicht abc:abc (kein blindes rekursives chown)
+ensure_dir() {
+  local dir="$1"
+  mkdir -p "${dir}"
+  local owner
+  owner="$(stat -c '%u:%g' "${dir}" 2>/dev/null || echo '')"
+  if [ "${owner}" != "${ABC_UID}:${ABC_GID}" ]; then
+    chown "${ABC_UID}:${ABC_GID}" "${dir}"
+  fi
+}
+
+log "Prüfe persistente Verzeichnisstruktur unter /config..."
+PERSISTENT_DIRS=(
+  "/config/.antigravity"
+  "/config/antigravity-data"
+  "/config/antigravity-extensions"
+  "/config/.local"
+  "/config/.local/bin"
+  "/config/.local/share"
+  "/config/.local/share/mise"
+  "/config/.local/share/uv"
+  "/config/.local/share/uv/python"
+  "/config/.local/share/uv/tools"
+  "/config/.local/share/go"
+  "/config/.local/share/cargo"
+  "/config/.local/share/rustup"
+  "/config/.local/state"
+  "/config/.local/state/antigravity"
+  "/config/.config"
+  "/config/.config/mise"
+  "/config/.cache"
+  "/config/.cache/mise"
+  "/config/.cache/uv"
+  "/config/.cache/pip"
+  "/config/.cache/npm"
+)
+for dir in "${PERSISTENT_DIRS[@]}"; do
+  ensure_dir "${dir}"
+done
+
+# WORKSPACE_DIR anlegen (OHNE rekursives chown über Bestandsprojekte!)
+if [ ! -d "${WORKSPACE}" ]; then
+  mkdir -p "${WORKSPACE}"
+  chown "${ABC_UID}:${ABC_GID}" "${WORKSPACE}"
+  log "Workspace-Verzeichnis ${WORKSPACE} angelegt."
+else
+  WS_OWNER="$(stat -c '%u:%g' "${WORKSPACE}" 2>/dev/null || echo '')"
+  if [ "${WS_OWNER}" = "0:0" ] && [ -z "$(ls -A "${WORKSPACE}" 2>/dev/null)" ]; then
+    chown "${ABC_UID}:${ABC_GID}" "${WORKSPACE}"
+    log "Leeres Workspace-Verzeichnis ${WORKSPACE} an abc (${ABC_UID}:${ABC_GID}) übergeben."
+  elif ! s6-setuidgid abc test -w "${WORKSPACE}" 2>/dev/null; then
+    log "WARNUNG: ${WORKSPACE} ist für User abc (${ABC_UID}:${ABC_GID}) nicht beschreibbar."
+    log "WARNUNG: Auf Unraid prüfen: PUID=99, PGID=100 oder Share-Berechtigungen für ${WORKSPACE}."
+  fi
+fi
+
+# Bequemen Symlink /config/workspace -> ${WORKSPACE} anlegen
+if [ "${WORKSPACE}" != "/config/workspace" ] && [ ! -e "/config/workspace" ] && [ ! -L "/config/workspace" ]; then
+  ln -s "${WORKSPACE}" /config/workspace
+  chown -h "${ABC_UID}:${ABC_GID}" /config/workspace || true
+fi
+
+# argv.json für stabilen Keyring-/Password-Store-Betrieb sicherstellen
+ARGV_JSON="/config/.antigravity/argv.json"
+if [ ! -f "${ARGV_JSON}" ]; then
+  cp /defaults/antigravity/argv.json "${ARGV_JSON}"
+  log "Standard-argv.json nach ${ARGV_JSON} kopiert."
+elif ! grep -q '"password-store"' "${ARGV_JSON}" 2>/dev/null; then
+  TMP_ARGV="$(mktemp)"
+  if command -v jq >/dev/null 2>&1 && jq '. + {"password-store": "basic", "enable-crash-reporter": (.["enable-crash-reporter"] // false)}' "${ARGV_JSON}" >"${TMP_ARGV}" 2>/dev/null; then
+    mv "${TMP_ARGV}" "${ARGV_JSON}"
+    log "password-store=basic in bestehende ${ARGV_JSON} ergänzt."
+  else
+    rm -f "${TMP_ARGV}"
+    cp "${ARGV_JSON}" "${ARGV_JSON}.bak"
+    cp /defaults/antigravity/argv.json "${ARGV_JSON}"
+    log "Bestehende argv.json gesichert (${ARGV_JSON}.bak) und mit Vorlage ersetzt."
+  fi
+fi
+if [ "$(stat -c '%u:%g' "${ARGV_JSON}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
+  chown "${ABC_UID}:${ABC_GID}" "${ARGV_JSON}"
+fi
+
+# Openbox-/labwc-Autostart & Menü pflegen (Migration alter Chrome-only-Defaults)
+migrate_desktop_config() {
+  local conf_dir="$1"
+  local def_autostart="$2"
+  local def_menu="$3"
+  local autostart="${conf_dir}/autostart"
+  local menu="${conf_dir}/menu.xml"
+
+  ensure_dir "${conf_dir}"
+
+  if [ ! -f "${autostart}" ]; then
+    cp "${def_autostart}" "${autostart}"
+    chmod 755 "${autostart}"
+    chown "${ABC_UID}:${ABC_GID}" "${autostart}"
+    log "Autostart nach ${autostart} kopiert."
+  elif ! grep -q "wrapped-antigravity" "${autostart}" 2>/dev/null && grep -qE "wrapped-chrome|google-chrome" "${autostart}" 2>/dev/null; then
+    cp "${autostart}" "${autostart}.bak"
+    cp "${def_autostart}" "${autostart}"
+    chmod 755 "${autostart}"
+    chown "${ABC_UID}:${ABC_GID}" "${autostart}" "${autostart}.bak"
+    log "Älteren Chrome-Autostart gesichert und auf wrapped-antigravity migriert (${autostart})."
+  fi
+
+  if [ ! -f "${menu}" ]; then
+    cp "${def_menu}" "${menu}"
+    chown "${ABC_UID}:${ABC_GID}" "${menu}"
+    log "Menü nach ${menu} kopiert."
+  elif ! grep -q "wrapped-antigravity" "${menu}" 2>/dev/null; then
+    cp "${menu}" "${menu}.bak"
+    cp "${def_menu}" "${menu}"
+    chown "${ABC_UID}:${ABC_GID}" "${menu}" "${menu}.bak"
+    log "Älteres Menü gesichert und um Antigravity-Einträge ergänzt (${menu})."
+  fi
+}
+
+migrate_desktop_config "/config/.config/openbox" "/defaults/autostart" "/defaults/menu.xml"
+migrate_desktop_config "/config/.config/labwc" "/defaults/autostart_wayland" "/defaults/menu_wayland.xml"
+
+# Shell-RC-Dateien für User abc idempotent mit /etc/profile.d/dev-env.sh verknüpfen
+ensure_shell_env_block() {
+  local rc_file="$1"
+  local start_marker="# >>> antigravity-dev-env >>>"
+  local end_marker="# <<< antigravity-dev-env <<<"
+
+  if [ ! -f "${rc_file}" ]; then
+    touch "${rc_file}"
+  fi
+
+  if ! grep -qF "${start_marker}" "${rc_file}" 2>/dev/null; then
+    cat >>"${rc_file}" <<'EOF'
+
+# >>> antigravity-dev-env >>>
+if [ -r /etc/profile.d/dev-env.sh ]; then
+  . /etc/profile.d/dev-env.sh
+fi
+# <<< antigravity-dev-env <<<
+EOF
+    log "Persistente dev-env-Einbindung in ${rc_file} ergänzt."
+  fi
+
+  if [ "$(stat -c '%u:%g' "${rc_file}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
+    chown "${ABC_UID}:${ABC_GID}" "${rc_file}"
+  fi
+}
+
+ensure_shell_env_block "/config/.bashrc"
+ensure_shell_env_block "/config/.profile"
+
+# Tastaturlayout für Wayland/XKB in s6-Container-Umgebung bereitstellen
+if [ -n "${KEYBOARD_LAYOUT:-}" ]; then
+  XKB_LAYOUT="${KEYBOARD_LAYOUT%%:*}"
+  printf '%s' "${XKB_LAYOUT}" >/run/s6/container_environment/XKB_DEFAULT_LAYOUT
+  log "Tastaturlayout gesetzt: KEYBOARD_LAYOUT=${KEYBOARD_LAYOUT} (XKB_DEFAULT_LAYOUT=${XKB_LAYOUT})."
+fi
+
+# Gemounteten Docker-Socket (/var/run/docker.sock) für User abc nutzbar machen
+if [ -S /var/run/docker.sock ]; then
+  SOCK_GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo '')"
+  if [ -n "${SOCK_GID}" ] && [ "${SOCK_GID}" != "0" ]; then
+    SOCK_GROUP="$(getent group "${SOCK_GID}" | awk -F: '{print $1}' || true)"
+    if [ -z "${SOCK_GROUP}" ]; then
+      SOCK_GROUP="dockersock"
+      groupadd -g "${SOCK_GID}" "${SOCK_GROUP}"
+    fi
+    if ! id -G abc | tr ' ' '\n' | grep -qx "${SOCK_GID}"; then
+      usermod -aG "${SOCK_GROUP}" abc
+      log "User abc zur Gruppe ${SOCK_GROUP} (GID ${SOCK_GID}) für /var/run/docker.sock hinzugefügt."
+    fi
+  elif [ "${SOCK_GID}" = "0" ]; then
+    log "HINWEIS: /var/run/docker.sock gehört root:root (GID 0). Nutzung ggf. nur per sudo oder mit passender Gruppen-GID."
+  fi
+fi
+
+log "Basis-Setup abgeschlossen."

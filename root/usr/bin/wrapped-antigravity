@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Persistente Entwickler-Pfade & mise-Shims für IDE und Extensions laden
+if [ -r /etc/profile.d/dev-env.sh ]; then
+  # shellcheck source=/dev/null
+  source /etc/profile.d/dev-env.sh
+fi
+
+BIN="/usr/bin/antigravity"
+DATA_DIR="/config/antigravity-data"
+EXTENSIONS_DIR="/config/antigravity-extensions"
+ALT_DATA_DIR="${HOME:-/config}/.config/Antigravity"
+WORKSPACE="${WORKSPACE_DIR:-/workspace}"
+LOG_DIR="/config/.local/state/antigravity"
+LOG_FILE="${LOG_DIR}/launch.log"
+
+mkdir -p "${LOG_DIR}" "${DATA_DIR}" "${EXTENSIONS_DIR}"
+
+log() {
+  printf '[%s] [wrapped-antigravity] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"${LOG_FILE}"
+}
+
+is_running() {
+  pgrep -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1
+}
+
+cleanup_locks() {
+  rm -f \
+    "${DATA_DIR}/SingletonLock" \
+    "${DATA_DIR}/SingletonCookie" \
+    "${DATA_DIR}/SingletonSocket" \
+    "${ALT_DATA_DIR}/SingletonLock" \
+    "${ALT_DATA_DIR}/SingletonCookie" \
+    "${ALT_DATA_DIR}/SingletonSocket"
+}
+
+# Optionales --restart Argument (z. B. aus dem Openbox-Rechtsklickmenü)
+if [ "${1:-}" = "--restart" ]; then
+  shift
+  log "Neustart angefordert – beende laufende Antigravity-Prozesse..."
+  if is_running; then
+    pkill -TERM -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5; do
+      if ! is_running; then
+        break
+      fi
+      sleep 1
+    done
+    if is_running; then
+      log "Erzwinge Beendigung verbliebener Prozesse (SIGKILL)..."
+      pkill -KILL -f '/usr/share/antigravity/antigravity' >/dev/null 2>&1 || true
+      sleep 1
+    fi
+  fi
+fi
+
+# Verwaiste Singleton-Lockfiles bereinigen, wenn keine Instanz läuft
+if ! is_running; then
+  cleanup_locks
+fi
+
+EXTRA_FLAGS=()
+
+# GPU-Erkennung: Hardware-Rendering nur aktivieren, wenn /dev/dri nutzbar ist
+has_accessible_gpu() {
+  if [ "${DISABLE_GPU:-false}" = "true" ]; then
+    return 1
+  fi
+  local dev
+  for dev in /dev/dri/renderD* /dev/dri/card*; do
+    if [ -e "${dev}" ] && [ -r "${dev}" ] && [ -w "${dev}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if has_accessible_gpu; then
+  GPU_MODE="hardware (/dev/dri)"
+else
+  # Bewusst ohne --disable-software-rasterizer, damit SwiftShader als Fallback funktioniert
+  EXTRA_FLAGS+=(--disable-gpu)
+  GPU_MODE="software (--disable-gpu)"
+fi
+
+# Wayland-Unterstützung (nur wenn explizit aktiviert)
+if [ "${PIXELFLUX_WAYLAND:-false}" = "true" ]; then
+  EXTRA_FLAGS+=(--ozone-platform=wayland)
+fi
+
+# /dev/shm Größe prüfen und bei Bedarf automatisch auf /tmp ausweichen
+if [ -d /dev/shm ]; then
+  SHM_MB="$(df -Pm /dev/shm 2>/dev/null | awk 'NR==2 {print $2}' || echo 0)"
+  if [ "${SHM_MB:-0}" -gt 0 ] && [ "${SHM_MB}" -lt 256 ]; then
+    EXTRA_FLAGS+=(--disable-dev-shm-usage)
+    log "Hinweis: /dev/shm ist nur ${SHM_MB} MB groß – aktiviere --disable-dev-shm-usage (empfohlen: --shm-size=2g)."
+  fi
+fi
+
+# Standardmäßig den konfigurierten Workspace öffnen, falls keine Ziele übergeben wurden
+TARGET_ARGS=("$@")
+if [ "${#TARGET_ARGS[@]}" -eq 0 ] && [ -d "${WORKSPACE}" ]; then
+  TARGET_ARGS=("${WORKSPACE}")
+fi
+
+log "Starte Antigravity | GPU: ${GPU_MODE} | Workspace: ${TARGET_ARGS[*]:-(none)} | Data: ${DATA_DIR}"
+
+exec "${BIN}" \
+  --no-sandbox \
+  --password-store=basic \
+  --user-data-dir="${DATA_DIR}" \
+  --extensions-dir="${EXTENSIONS_DIR}" \
+  "${EXTRA_FLAGS[@]}" \
+  "${TARGET_ARGS[@]}" >>"${LOG_FILE}" 2>&1

@@ -1,0 +1,64 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+LOG_PREFIX="[init-antigravity-apt]"
+log() {
+  echo "${LOG_PREFIX} $*"
+}
+
+APT_FILE="/config/apt-packages.txt"
+declare -a RAW_PACKAGES=()
+
+# Pakete aus EXTRA_APT_PACKAGES (komma- oder leerzeichengetrennt)
+if [ -n "${EXTRA_APT_PACKAGES:-}" ]; then
+  NORMALIZED="${EXTRA_APT_PACKAGES//,/ }"
+  read -r -a ENV_PKGS <<<"${NORMALIZED}"
+  RAW_PACKAGES+=("${ENV_PKGS[@]}")
+fi
+
+# Zusätzliche persistente Pakete aus /config/apt-packages.txt
+if [ -f "${APT_FILE}" ]; then
+  while IFS= read -r line || [ -n "${line}" ]; do
+    # Kommentare entfernen und Leerzeichen trimmen
+    line="${line%%#*}"
+    line="$(printf '%s' "${line}" | xargs || true)"
+    if [ -n "${line}" ]; then
+      read -r -a FILE_PKGS <<<"${line}"
+      RAW_PACKAGES+=("${FILE_PKGS[@]}")
+    fi
+  done <"${APT_FILE}"
+fi
+
+if [ "${#RAW_PACKAGES[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# Deduplizieren und nur fehlende Pakete ermitteln
+declare -A SEEN=()
+declare -a MISSING=()
+for pkg in "${RAW_PACKAGES[@]}"; do
+  [ -z "${pkg}" ] && continue
+  if [ -n "${SEEN["${pkg}"]:-}" ]; then
+    continue
+  fi
+  SEEN["${pkg}"]=1
+
+  if dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q "install ok installed"; then
+    continue
+  fi
+  MISSING+=("${pkg}")
+done
+
+if [ "${#MISSING[@]}" -eq 0 ]; then
+  log "Alle zusätzlichen APT-Pakete sind bereits installiert."
+  exit 0
+fi
+
+log "Installiere fehlende APT-Pakete: ${MISSING[*]}"
+if apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING[@]}"; then
+  rm -rf /var/lib/apt/lists/*
+  log "APT-Pakete erfolgreich installiert."
+else
+  rm -rf /var/lib/apt/lists/*
+  log "WARNUNG: Installation einiger APT-Pakete fehlgeschlagen (${MISSING[*]}). Container startet trotzdem."
+fi

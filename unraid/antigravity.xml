@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>antigravity-ide</Name>
+  <!-- GHCR-Image für dieses Repository -->
+  <Repository>ghcr.io/n-martini/antigravity-ide-unraid:latest</Repository>
+  <Registry>https://ghcr.io</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/n-martini/antigravity-ide-unraid/issues</Support>
+  <Project>https://github.com/n-martini/antigravity-ide-unraid</Project>
+  <Overview>Self-hosted Antigravity IDE im Browser via Selkies WebRTC (Openbox), speziell optimiert für Unraid.&#xD;
+Alle Konfigurationen, IDE-Extensions, Caches und über mise/uv installierten Entwickler-Runtimes (Python, Node.js, Go, Rust etc.) bleiben persistent unter /config erhalten und überleben Container-Updates vollständig.&#xD;
+&#xD;
+Zugriff:&#xD;
+- Port 3001 (HTTPS, Self-Signed): Direkter LAN-Zugriff inkl. Browser-Clipboard-API&#xD;
+- Port 3000 (HTTP): Ideal als Upstream hinter Reverse Proxies (NPM, SWAG, Traefik, Caddy)</Overview>
+  <Category>Productivity: Tools:Utilities</Category>
+  <WebUI>https://[IP]:[PORT:3001]/</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/runzhliu/docker-antigravity/main/assets/antigravity.png</Icon>
+  <ExtraParams>--shm-size=2g</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+
+  <!-- Ports -->
+  <Config Name="WebUI Port (HTTPS)" Target="3001" Default="3001" Mode="tcp" Description="Standard-WebUI über HTTPS (Self-Signed-Zertifikat). Empfohlen für direkten LAN-Zugriff, damit die Browser-Clipboard-API funktioniert." Type="Port" Display="always" Required="true" Mask="false">3001</Config>
+  <Config Name="WebUI Port (HTTP / Reverse Proxy)" Target="3000" Default="3000" Mode="tcp" Description="Unverschlüsselter HTTP-Port – ideal als Upstream für Reverse Proxies (Nginx Proxy Manager, SWAG, Traefik, Caddy)." Type="Port" Display="always" Required="false" Mask="false">3000</Config>
+
+  <!-- Persistente Pfade -->
+  <Config Name="Appdata (/config)" Target="/config" Default="/mnt/user/appdata/antigravity" Mode="rw" Description="Persistentes Profilverzeichnis für Antigravity IDE, Extensions, Browserdaten, SSH-Keys, mise/uv-Runtimes und Paket-Caches." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/antigravity</Config>
+  <Config Name="Workspace (/workspace)" Target="/workspace" Default="/mnt/user/projects" Mode="rw" Description="Projektverzeichnis, das beim Start automatisch in Antigravity IDE geöffnet wird (kein rekursives chown beim Start)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/projects</Config>
+
+  <!-- Authentifizierung -->
+  <Config Name="WebUI Benutzername (CUSTOM_USER)" Target="CUSTOM_USER" Default="" Mode="" Description="Optionaler Benutzername für integrierte HTTP-Basic-Auth (nur aktiv, wenn auch PASSWORD gesetzt ist). Leer lassen, wenn Authentifizierung über Authelia/Authentik/Reverse Proxy erfolgt." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="WebUI Passwort (PASSWORD)" Target="PASSWORD" Default="" Mode="" Description="Optionales Passwort für integrierte HTTP-Basic-Auth. Für direkten Zugriff ohne vorgeschaltete Auth dringend setzen!" Type="Variable" Display="always" Required="false" Mask="true"/>
+
+  <!-- Entwickler-Runtimes & Pakete -->
+  <Config Name="Entwickler-Runtimes (DEV_RUNTIMES)" Target="DEV_RUNTIMES" Default="python@3.12,node@lts" Mode="" Description="Kommagetrennte Liste aus tool@version für die automatische, persistente Installation via mise nach /config (z. B. python@3.12,node@lts,go@latest,rust@stable). Auf 'none' setzen, um zu überspringen." Type="Variable" Display="always" Required="false" Mask="false">python@3.12,node@lts</Config>
+  <Config Name="Zusätzliche APT-Pakete (EXTRA_APT_PACKAGES)" Target="EXTRA_APT_PACKAGES" Default="" Mode="" Description="Optionale zusätzliche Systempakete (leerzeichen- oder kommagetrennt, z. B. ffmpeg libgl1). Alternativ persistent in /config/apt-packages.txt pflegen." Type="Variable" Display="always" Required="false" Mask="false"/>
+
+  <!-- Lokalisierung & Anzeige -->
+  <Config Name="Tastaturlayout (KEYBOARD_LAYOUT)" Target="KEYBOARD_LAYOUT" Default="de" Mode="" Description="Tastaturlayout für Openbox/Selkies (z. B. de, de:nodeadkeys, de,us). Leer lassen für Standard (us)." Type="Variable" Display="always" Required="false" Mask="false">de</Config>
+  <Config Name="Zeitzone (TZ)" Target="TZ" Default="Europe/Berlin" Mode="" Description="Zeitzone des Containers (z. B. Europe/Berlin)." Type="Variable" Display="always" Required="false" Mask="false">Europe/Berlin</Config>
+  <Config Name="Browser-Titel (TITLE)" Target="TITLE" Default="Antigravity IDE" Mode="" Description="Titel im Browser-Tab der Selkies Web-Oberfläche." Type="Variable" Display="always" Required="false" Mask="false">Antigravity IDE</Config>
+
+  <!-- Unraid-Berechtigungen -->
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID für Dateiberechtigungen (Unraid-Standard: 99 = nobody)." Type="Variable" Display="always" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID für Dateiberechtigungen (Unraid-Standard: 100 = users)." Type="Variable" Display="always" Required="true" Mask="false">100</Config>
+
+  <!-- Erweiterte Einstellungen -->
+  <Config Name="Workspace-Pfad im Container (WORKSPACE_DIR)" Target="WORKSPACE_DIR" Default="/workspace" Mode="" Description="Verzeichnis im Container, das Antigravity IDE automatisch beim Start öffnet." Type="Variable" Display="advanced" Required="false" Mask="false">/workspace</Config>
+  <Config Name="GPU Render-Node (DRINODE)" Target="DRINODE" Default="" Mode="" Description="Optional: Pfad zum DRI-Render-Device für Hardware-Encoding/Rendering (z. B. /dev/dri/renderD128)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Wayland-Modus (PIXELFLUX_WAYLAND)" Target="PIXELFLUX_WAYLAND" Default="false" Mode="" Description="Standardmäßig 'false' (Openbox + X11 für volle Kompatibilität mit Menüs, setxkbmap &amp; Electron). Nur bei Bedarf auf 'true' setzen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="GPU Deaktivieren (DISABLE_GPU)" Target="DISABLE_GPU" Default="false" Mode="" Description="Auf 'true' setzen, um Software-Rendering (--disable-gpu) auch bei vorhandenem /dev/dri zu erzwingen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+
+  <!-- Optionales GPU-Device (Intel / AMD iGPU) -->
+  <Config Name="GPU Device (/dev/dri)" Target="/dev/dri" Default="" Mode="" Description="Optional für Intel/AMD iGPU Hardware-Beschleunigung: '/dev/dri' eintragen (und ggf. DRINODE=/dev/dri/renderD128 setzen). Leer lassen für reines CPU/Software-Rendering." Type="Device" Display="advanced" Required="false" Mask="false"/>
+</Container>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+  <menu id="root-menu" label="MENU">
+    <item label="Antigravity öffnen" icon="/usr/share/selkies/www/icon.png">
+      <action name="Execute">
+        <command>/usr/bin/wrapped-antigravity</command>
+      </action>
+    </item>
+    <item label="Antigravity neu starten" icon="/usr/share/selkies/www/icon.png">
+      <action name="Execute">
+        <command>/usr/bin/wrapped-antigravity --restart</command>
+      </action>
+    </item>
+    <item label="Terminal öffnen" icon="/usr/share/pixmaps/xterm-color_48x48.xpm">
+      <action name="Execute">
+        <command>/usr/bin/xterm -fa "JetBrains Mono" -fs 11 -e /bin/bash -l</command>
+      </action>
+    </item>
+    <item label="Chrome öffnen" icon="/usr/share/icons/hicolor/48x48/apps/google-chrome.png">
+      <action name="Execute">
+        <command>/usr/bin/wrapped-chrome</command>
+      </action>
+    </item>
+    <separator />
+    <item label="Openbox neu laden">
+      <action name="Reconfigure" />
+    </item>
+  </menu>
+</openbox_menu>
