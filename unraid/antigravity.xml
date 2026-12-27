@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>antigravity-ide</Name>
-  <!-- GHCR-Image für dieses Repository -->
-  <Repository>ghcr.io/n-martini/antigravity-ide-unraid:latest</Repository>
+  <!-- Passe OWNER/REPO an dein eigenes GitHub-Repository an -->
+  <Repository>ghcr.io/OWNER/REPO:latest</Repository>
   <Registry>https://ghcr.io</Registry>
   <Network>bridge</Network>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Support>https://github.com/n-martini/antigravity-ide-unraid/issues</Support>
-  <Project>https://github.com/n-martini/antigravity-ide-unraid</Project>
+  <Support>https://github.com/OWNER/REPO/issues</Support>
+  <Project>https://github.com/OWNER/REPO</Project>
   <Overview>Self-hosted Antigravity IDE im Browser via Selkies WebRTC (Openbox), speziell optimiert für Unraid.&#xD;
 Alle Konfigurationen, IDE-Extensions, Caches und über mise/uv installierten Entwickler-Runtimes (Python, Node.js, Go, Rust etc.) bleiben persistent unter /config erhalten und überleben Container-Updates vollständig.&#xD;
 &#xD;
