@@ -14,7 +14,10 @@ Alle Konfigurationen, IDE-Extensions, Caches und über mise/uv installierten Ent
 &#xD;
 Zugriff:&#xD;
 - Port 3001 (HTTPS, Self-Signed): Direkter LAN-Zugriff inkl. Browser-Clipboard-API&#xD;
-- Port 3000 (HTTP): Ideal als Upstream hinter Reverse Proxies (NPM, SWAG, Traefik, Caddy)</Overview>
+- Port 3000 (HTTP): Ideal als Upstream hinter Reverse Proxies (NPM, SWAG, Traefik, Caddy)&#xD;
+&#xD;
+Optionales GPU-Passthrough (Intel/AMD iGPU):&#xD;
+Bei Bedarf über "Add another Path, Port, Variable, Label or Device" → Config Type "Device" → Value "/dev/dri" hinzufügen (oder "--device=/dev/dri" in Extra Parameters ergänzen).</Overview>
   <Category>Productivity: Tools:Utilities</Category>
   <WebUI>https://[IP]:[PORT:3001]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/n-martini/antigravity-ide-unraid/main/unraid/antigravity.xml</TemplateURL>
@@ -54,10 +57,7 @@ Zugriff:&#xD;
 
   <!-- Erweiterte Einstellungen -->
   <Config Name="Workspace-Pfad im Container (WORKSPACE_DIR)" Target="WORKSPACE_DIR" Default="/workspace" Mode="" Description="Verzeichnis im Container, das Antigravity IDE automatisch beim Start öffnet." Type="Variable" Display="advanced" Required="false" Mask="false">/workspace</Config>
-  <Config Name="GPU Render-Node (DRINODE)" Target="DRINODE" Default="" Mode="" Description="Optional: Pfad zum DRI-Render-Device für Hardware-Encoding/Rendering (z. B. /dev/dri/renderD128)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="GPU Render-Node (DRINODE)" Target="DRINODE" Default="" Mode="" Description="Optional: Pfad zum DRI-Render-Device für Hardware-Encoding/Rendering (z. B. /dev/dri/renderD128). Nur setzen, wenn /dev/dri zusätzlich als Device ('Add another ... → Device → /dev/dri') oder per Extra Parameters (--device=/dev/dri) durchgereicht wurde." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Wayland-Modus (PIXELFLUX_WAYLAND)" Target="PIXELFLUX_WAYLAND" Default="false" Mode="" Description="Standardmäßig 'false' (Openbox + X11 für volle Kompatibilität mit Menüs, setxkbmap &amp; Electron). Nur bei Bedarf auf 'true' setzen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="GPU Deaktivieren (DISABLE_GPU)" Target="DISABLE_GPU" Default="false" Mode="" Description="Auf 'true' setzen, um Software-Rendering (--disable-gpu) auch bei vorhandenem /dev/dri zu erzwingen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
-
-  <!-- Optionales GPU-Device (Intel / AMD iGPU) -->
-  <Config Name="GPU Device (/dev/dri)" Target="/dev/dri" Default="" Mode="" Description="Optional für Intel/AMD iGPU Hardware-Beschleunigung: '/dev/dri' eintragen (und ggf. DRINODE=/dev/dri/renderD128 setzen). Leer lassen für reines CPU/Software-Rendering." Type="Device" Display="advanced" Required="false" Mask="false"/>
 </Container>

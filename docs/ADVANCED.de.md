@@ -188,7 +188,7 @@ Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/d
 
 ## GPU-Passthrough (`/dev/dri` & NVIDIA)
 
-- **Intel / AMD iGPU (Unraid):** Im Template unter **GPU Device (`/dev/dri`)** den Wert `/dev/dri` eintragen und optional `DRINODE=/dev/dri/renderD128` setzen.
+- **Intel / AMD iGPU (Unraid):** Über **Add another Path, Port, Variable, Label or Device** → **Config Type: `Device`** → `/dev/dri` hinzufügen (oder `--device=/dev/dri` in **Extra Parameters** eintragen) und optional `DRINODE=/dev/dri/renderD128` setzen. *(Hinweis: Ein leeres `Type="Device"`-Feld im XML führt bei Unraid `dockerMan` zu `--device=''` und ist deshalb bewusst nicht vorab im Template enthalten.)*
 - `wrapped-antigravity` aktiviert Hardware-Rendering automatisch nur dann, wenn `/dev/dri/renderD*` oder `/dev/dri/card*` für `abc` les- und schreibbar ist. Andernfalls erfolgt ein sauberer Fallback auf `--disable-gpu` (SwiftShader).
 - Mit `DISABLE_GPU=true` lässt sich Software-Rendering explizit erzwingen.
 - **NVIDIA GPU:** Siehe auskommentierten Block `deploy.resources.reservations.devices` in [docker-compose.yml](../docker-compose.yml) (`nvidia-container-toolkit` erforderlich).

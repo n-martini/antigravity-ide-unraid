@@ -168,6 +168,14 @@ if [ -n "${KEYBOARD_LAYOUT:-}" ]; then
   log "Tastaturlayout gesetzt: KEYBOARD_LAYOUT=${KEYBOARD_LAYOUT} (XKB_DEFAULT_LAYOUT=${XKB_LAYOUT})."
 fi
 
+# Unraid übergibt leere optionale Variablen als PASSWORD="" (gesetzt, aber leer).
+# init-nginx aktiviert auth_basic bereits bei gesetzter leerer Variable (${PASSWORD+x}).
+if [ -z "${PASSWORD:-}" ] && [ -f /etc/nginx/sites-available/default ]; then
+  sed -i 's/^\([[:space:]]*\)auth_basic/\1#auth_basic/g' /etc/nginx/sites-available/default
+  rm -f /etc/nginx/.htpasswd
+  log "PASSWORD ist leer – integrierte HTTP-Basic-Auth deaktiviert."
+fi
+
 # Gemounteten Docker-Socket (/var/run/docker.sock) für User abc nutzbar machen
 if [ -S /var/run/docker.sock ]; then
   SOCK_GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo '')"
