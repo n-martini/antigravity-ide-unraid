@@ -65,12 +65,13 @@ stop_antigravity() {
 
   local main_pid
   while IFS= read -r main_pid; do
-    [ -n "${main_pid}" ] && kill -TERM "${main_pid}" >/dev/null 2>&1 || true
+    if [ -n "${main_pid}" ]; then
+      kill -TERM "${main_pid}" >/dev/null 2>&1 || true
+    fi
   done < <(get_main_pids)
 
   # Main-Prozess bis zu 20s Zeit geben, um SQLite (state.vscdb) sauber zu schließen
-  local i
-  for i in $(seq 1 20); do
+  for _ in {1..20}; do
     if ! is_main_running; then
       break
     fi
@@ -79,7 +80,7 @@ stop_antigravity() {
 
   if is_any_running; then
     pkill -TERM -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
-    for i in 1 2 3 4 5; do
+    for _ in 1 2 3 4 5; do
       if ! is_any_running; then
         return 0
       fi
