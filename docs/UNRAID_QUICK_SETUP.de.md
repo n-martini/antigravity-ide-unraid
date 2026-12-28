@@ -2,7 +2,7 @@
 
 🌐 [English](UNRAID_QUICK_SETUP.md) | **Deutsch** · [← Zurück zur README](../README.de.md)
 
-Mit dieser Anleitung läuft die **Antigravity IDE** in wenigen Minuten auf deinem Unraid-Server.
+Mit dieser Anleitung läuft immer die **aktuelle offizielle Antigravity IDE 2.x** in wenigen Minuten auf deinem Unraid-Server – automatisch aktuell gehalten.
 
 > **Voraussetzung:** Das GHCR-Package `ghcr.io/n-martini/antigravity-ide-unraid` muss auf GitHub auf **Public** stehen (oder es müssen GHCR-Zugangsdaten auf Unraid hinterlegt sein).
 
@@ -31,12 +31,13 @@ curl -fsSL "https://raw.githubusercontent.com/n-martini/antigravity-ide-unraid/m
 
 | Feld | Standardwert | Hinweis |
 | --- | --- | --- |
-| **Repository** | `ghcr.io/n-martini/antigravity-ide-unraid:latest` | Automatisch gebautes GHCR-Image |
+| **Repository** | `ghcr.io/n-martini/antigravity-ide-unraid:latest` | Vorgebautes **Antigravity-IDE-2.x**-Image (tägliche Versionsprüfung + wöchentlicher Baseimage-Rebuild) |
 | **Extra Parameters** | `--shm-size=2g` | Wichtig für stabiles Electron/Chromium-Rendering |
 | **WebUI Port (HTTPS)** | `3001` | Direkter LAN-Zugriff (inkl. Browser-Clipboard-API) |
 | **WebUI Port (HTTP)** | `3000` | Upstream-Port für Reverse Proxies |
-| **Appdata (`/config`)** | `/mnt/user/appdata/antigravity` | Persistente IDE-Daten, Extensions, Runtimes & Caches |
-| **Workspace (`/workspace`)** | `/mnt/user/projects` | Wird beim Start automatisch geöffnet |
+| **Appdata (`/config`)** | `/mnt/user/appdata/antigravity` | Persistente IDE-Daten, Extensions, Runtimes & Caches *(Exclusive Share / Cache-Pool empfohlen)* |
+| **Workspace (`/workspace`)** | `/mnt/user/projects` | Erststart- & Default-Dialogpfad; danach wird die letzte Session wiederhergestellt |
+| **AUTO_UPDATE_IDE** | `true` | Prüft bei jedem Start auf `antigravity.google` & aktualisiert atomar auf die neueste IDE-2.x-Version |
 | **PUID / PGID** | `99` / `100` | Unraid-Standard `nobody:users` |
 | **DEV_RUNTIMES** | `python@3.12,node@lts` | Wird automatisch per `mise` nach `/config` installiert |
 | **KEYBOARD_LAYOUT** | `de` | Bei Bedarf anpassen (z. B. `us`, `de:nodeadkeys`) |
@@ -48,7 +49,7 @@ curl -fsSL "https://raw.githubusercontent.com/n-martini/antigravity-ide-unraid/m
 
 ## Schritt 3: IDE öffnen
 
-- Der **erste Start** dauert je nach `DEV_RUNTIMES` etwa **1–3 Minuten**, danach werden bereits installierte Versionen übersprungen und der Start dauert nur wenige Sekunden.
+- Der **erste Start** dauert je nach `DEV_RUNTIMES` etwa **1–3 Minuten**; danach werden bereits installierte Runtimes übersprungen und jeder Neustart prüft automatisch auf neuere Antigravity-IDE-2.x-Releases (~1 s, wenn bereits aktuell).
 - Klicke auf das Container-Icon und wähle **WebUI** oder öffne **`https://<UNRAID-IP>:3001/`**.
 - Beim ersten Aufruf zeigt der Browser eine Warnung wegen des selbstsignierten Zertifikats – klicke auf **Erweitert → Weiter zu ...**. Über HTTPS (`3001`) funktioniert die **Clipboard-API** im Browser zuverlässig.
 

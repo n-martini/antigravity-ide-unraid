@@ -23,13 +23,14 @@ flowchart LR
     Browser["Browser (HTTPS / WebRTC)"] -->|"Port 3001 (LAN)"| Nginx["Container nginx\n(HTTP 3000 / HTTPS 3001)"]
     RP["Reverse Proxy\n(NPM / SWAG / Traefik / Caddy)"] -->|"Port 3000 (HTTP + WS)"| Nginx
     Nginx --> Selkies["Selkies WebRTC\n(Openbox + Xvfb)"]
-    Selkies --> IDE["wrapped-antigravity\n(/workspace)"]
+    Selkies --> IDE["wrapped-antigravity\n(IDE 2.x · /opt/antigravity-ide)"]
     Selkies --> Chrome["wrapped-chrome\n(OAuth / Preview)"]
-    Init["s6-overlay Init\n1. setup · 2. apt · 3. runtimes"] --> Config["/config\n(Appdata & Runtimes)"]
+    Init["s6-overlay Init\n1. update · 2. setup · 3. apt · 4. runtimes"] --> Config["/config\n(Appdata & Runtimes)"]
     IDE --> Config
     IDE --> Workspace["/workspace\n(Projects)"]
 ```
 
+- **Latest Antigravity IDE 2.x source & auto-update:** Fetched directly from the official Linux x64 `.tar.gz` on `https://antigravity.google/download/` into `/opt/antigravity-ide` (active release URL/version recorded in `/opt/antigravity-ide/.antigravity-release`), automatically checked and atomically updated on every container start (`AUTO_UPDATE_IDE=true`), and tracked daily by GitHub Actions for GHCR `:latest`. The deprecated legacy 1.x APT repository is no longer used.
 - **s6-overlay v3 integration:** Custom init services run cleanly between `init-config` and `init-config-end` (`init-antigravity-update` → `init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). User mounts on `/custom-cont-init.d` are never overwritten.
 - **Note on `PIXELFLUX_WAYLAND`:** The image defaults to `PIXELFLUX_WAYLAND=false` so the proven **Openbox + Xvfb + Selkies** stack runs (full support for right-click menu, `setxkbmap`, clipboard, and Electron stability). You can opt in to `PIXELFLUX_WAYLAND=true` (`labwc` autostart and menu configs are included).
 - **`START_DOCKER=false`:** Disables the base image's optional DinD daemon while keeping `docker-cli` ready for an optional host `/var/run/docker.sock` mount.
@@ -61,6 +62,7 @@ Additional persistent files under `/config`:
 - `/config/.antigravity-ide/argv.json` — Contains `"password-store": "basic"` and `"disable-chromium-sandbox": true` (path resolved dynamically from `/opt/antigravity-ide/resources/app/product.json` `dataFolderName`)
 - `/config/antigravity-data/.migrated-v2` — One-time migration marker confirming legacy v1.x cache cleanup completed
 - `/config/.local/state/antigravity/launch.log` — Startup and diagnostics log for `wrapped-antigravity`
+- `/opt/antigravity-ide/.antigravity-release` — Tracks the currently active Antigravity IDE 2.x release URL/version (non-persistent, refreshed on build and auto-update)
 - `/config/apt-packages.txt` — Optional persistent APT package list (one package per line, `#` for comments)
 
 ---
