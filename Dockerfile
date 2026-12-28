@@ -7,7 +7,7 @@ FROM --platform=linux/amd64 ghcr.io/astral-sh/uv:latest AS uv
 FROM --platform=linux/amd64 lscr.io/linuxserver/chrome:latest
 
 LABEL org.opencontainers.image.title="Antigravity IDE (Unraid / Selkies WebRTC)" \
-      org.opencontainers.image.description="Self-hosted Antigravity IDE im Browser via Selkies WebRTC mit persistenten mise/uv-Runtimes, optimiert für Unraid." \
+      org.opencontainers.image.description="Self-hosted Antigravity IDE 2.x im Browser via Selkies WebRTC mit persistenten mise/uv-Runtimes, optimiert für Unraid." \
       org.opencontainers.image.source="https://github.com/n-martini/antigravity-ide-unraid" \
       org.opencontainers.image.licenses="MIT"
 
@@ -23,7 +23,8 @@ ENV TITLE="Antigravity IDE" \
     WORKSPACE_DIR="/workspace" \
     DEV_RUNTIMES="python@3.12,node@lts" \
     MISE_NOT_FOUND_AUTO_INSTALL="false" \
-    IDE_GPU="off" \
+    AUTO_UPDATE_IDE="true" \
+    IDE_GPU="auto" \
     NO_AT_BRIDGE="1" \
     GTK_A11Y="none" \
     GTK_USE_PORTAL="0" \
@@ -45,22 +46,29 @@ ENV TITLE="Antigravity IDE" \
 # uv & uvx systemweit nach /usr/local/bin kopieren
 COPY --from=uv /uv /uvx /usr/local/bin/
 
-# ── 1. Basis-Dev-Tooling, Antigravity IDE, mise, Icon & Locales ───────────────
+# ── 1. Basis-Dev-Tooling, Electron-Libs, mise & Locales ───────────────────────
 RUN set -euo pipefail \
-    && echo "**** Installiere Basis-Entwicklerpakete ****" \
+    && echo "**** Installiere Basis-Entwicklerpakete & Electron/IDE-Abhängigkeiten ****" \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bash-completion \
         build-essential \
         ca-certificates \
         curl \
+        desktop-file-utils \
         fd-find \
         fonts-jetbrains-mono \
         git \
         gnupg \
         jq \
         libffi-dev \
+        libgbm1 \
+        libgtk-3-0 \
+        libnss3 \
+        libsecret-1-0 \
         libssl-dev \
+        libxkbfile1 \
+        libxshmfence1 \
         locales \
         nano \
         openssh-client \
@@ -72,45 +80,22 @@ RUN set -euo pipefail \
         unzip \
         wget \
         x11-xkb-utils \
+        xdg-utils \
         zip \
         zlib1g-dev \
+    && if ! ldconfig -p | grep -q 'libasound\.so\.2'; then \
+         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libasound2t64 || \
+         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libasound2; \
+       fi \
     && ln -sf /usr/bin/fdfind /usr/local/bin/fd \
     && echo "**** Prüfe docker-cli ****" \
     && if ! command -v docker >/dev/null 2>&1; then \
          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker-ce-cli || \
          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io; \
        fi \
-    && echo "**** Richte offizielles Antigravity APT-Repository ein ****" \
-    && install -d -m 0755 /etc/apt/keyrings \
-    && curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
-         | gpg --dearmor -o /etc/apt/keyrings/antigravity-repo-key.gpg \
-    && chmod 0644 /etc/apt/keyrings/antigravity-repo-key.gpg \
-    && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/antigravity-repo-key.gpg] https://us-central1-apt.pkg.dev/projects/antigravity-auto-updater-dev/ antigravity-debian main" \
-         > /etc/apt/sources.list.d/antigravity.list \
-    && apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends antigravity \
     && echo "**** Installiere mise systemweit nach /usr/local/bin ****" \
     && curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
     && chmod 0755 /usr/local/bin/mise \
-    && echo "**** Konfiguriere Selkies Web-Icon ****" \
-    && mkdir -p /usr/share/selkies/www \
-    && ICON_SRC="" \
-    && for candidate in \
-         /usr/share/pixmaps/antigravity.png \
-         /usr/share/icons/hicolor/256x256/apps/antigravity.png \
-         /usr/share/icons/hicolor/128x128/apps/antigravity.png \
-         /usr/share/antigravity/resources/app/resources/linux/code.png; do \
-         if [ -f "${candidate}" ]; then ICON_SRC="${candidate}"; break; fi; \
-       done \
-    && if [ -z "${ICON_SRC}" ]; then \
-         ICON_SRC="$(find /usr/share/antigravity /usr/share/pixmaps /usr/share/icons -iname '*antigravity*.png' 2>/dev/null | head -n 1 || true)"; \
-       fi \
-    && if [ -n "${ICON_SRC}" ]; then \
-         cp -f "${ICON_SRC}" /usr/share/selkies/www/icon.png; \
-         chmod 0644 /usr/share/selkies/www/icon.png; \
-       else \
-         echo "WARNUNG: Kein Antigravity-PNG gefunden, behalte Standard-Selkies-Icon."; \
-       fi \
     && echo "**** Generiere en_US.UTF-8 & de_DE.UTF-8 Locales ****" \
     && sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/; s/^# *\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
     && locale-gen en_US.UTF-8 de_DE.UTF-8 \
@@ -118,32 +103,42 @@ RUN set -euo pipefail \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
 
-# ── 2. Original-Chrome-Binary für Wrapper sichern & .desktop-Dateien umleiten ─
+# ── 2. Antigravity IDE 2.x (offizielles Linux-x64 .tar.gz) nach /opt installieren ─
+# Nutzt denselben atomaren Updater wie der Container-Start (AUTO_UPDATE_IDE=true).
+# Bewusst in einem eigenen Layer direkt nach den Build-Args, damit neue Releases
+# (oder ANTIGRAVITY_CACHE_BUST) nur diesen Download-Step invalidieren.
+COPY root/usr/local/bin/antigravity-update /usr/local/bin/antigravity-update
+RUN chmod 0755 /usr/local/bin/antigravity-update
+
+ARG ANTIGRAVITY_VERSION=""
+ARG ANTIGRAVITY_DOWNLOAD_URL=""
+ARG ANTIGRAVITY_CACHE_BUST=""
+
+RUN /usr/local/bin/antigravity-update --build
+
+# ── 3. Original-Chrome-Binary für Wrapper sichern ─────────────────────────────
 # Der Wrapper in root/usr/bin/google-chrome-stable übernimmt danach alle Aufrufe
 # (inkl. xdg-open bei OAuth-Flows) und erzwingt --no-sandbox.
-# Antigravity .desktop-Dateien (inkl. URL-Handler für OAuth-Callbacks) auf wrapped-antigravity umleiten.
 RUN set -euo pipefail \
     && if [ -f /usr/bin/google-chrome-stable ] && [ ! -f /usr/bin/google-chrome-stable.real ]; then \
          mv /usr/bin/google-chrome-stable /usr/bin/google-chrome-stable.real; \
-       fi \
-    && for desktop in /usr/share/applications/antigravity*.desktop; do \
-         [ -f "${desktop}" ] || continue; \
-         sed -i -E 's#^Exec=(/usr/share/antigravity/antigravity|/usr/bin/antigravity)([[:space:]]|$)#Exec=/usr/bin/wrapped-antigravity\2#' "${desktop}"; \
-       done
+       fi
 
-# ── 3. dev-env.sh auch in interaktiven Non-Login-Bash-Shells laden ────────────
+# ── 4. dev-env.sh auch in interaktiven Non-Login-Bash-Shells laden ────────────
 RUN set -euo pipefail \
     && if ! grep -q '/etc/profile.d/dev-env.sh' /etc/bash.bashrc 2>/dev/null; then \
          printf '\n# Antigravity persistente Entwickler-Umgebung\nif [ -r /etc/profile.d/dev-env.sh ]; then\n  . /etc/profile.d/dev-env.sh\nfi\n' >> /etc/bash.bashrc; \
        fi
 
-# ── 4. Wrapper, Defaults, dev-env.sh & s6-overlay Init-Skripte kopieren ───────
+# ── 5. Wrapper, Desktop-Starter, Defaults, dev-env.sh & s6-overlay kopieren ───
 COPY root/ /
 
-# ── 5. Ausführbare Rechte setzen & /workspace anlegen ─────────────────────────
+# ── 6. Ausführbare Rechte setzen, Desktop-Datenbank aktualisieren & /workspace ─
 RUN set -euo pipefail \
     && chmod 0755 \
         /usr/local/bin/antigravity \
+        /usr/local/bin/antigravity-ide \
+        /usr/local/bin/antigravity-update \
         /usr/local/lib/antigravity/config-helper.py \
         /usr/bin/google-chrome-stable \
         /usr/bin/wrapped-chrome \
@@ -153,9 +148,14 @@ RUN set -euo pipefail \
         /defaults/autostart \
         /defaults/autostart_wayland \
         /etc/profile.d/dev-env.sh \
+        /etc/s6-overlay/s6-rc.d/init-antigravity-update/run \
         /etc/s6-overlay/s6-rc.d/init-antigravity-setup/run \
         /etc/s6-overlay/s6-rc.d/init-antigravity-apt/run \
         /etc/s6-overlay/s6-rc.d/init-antigravity-runtimes/run \
+    && chmod 0644 \
+        /usr/share/applications/antigravity-ide.desktop \
+        /usr/share/applications/antigravity-ide-url-handler.desktop \
+    && update-desktop-database /usr/share/applications || true \
     && mkdir -p /workspace \
     && chown abc:abc /workspace
 

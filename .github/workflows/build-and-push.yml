@@ -10,9 +10,21 @@ on:
     branches:
       - main
   schedule:
-    # Wöchentlich montags um 04:00 UTC für aktuelle Antigravity- & Baseimage-Updates
-    - cron: "0 4 * * 1"
+    # Täglich um 04:00 UTC: prüft auf neue Antigravity-IDE-2.x-Releases
+    # (montags erfolgt zusätzlich ein wöchentlicher Baseimage-Rebuild)
+    - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      antigravity_version:
+        description: "Optionale Version (z. B. 2.10.0 oder 2.10.0-5643617398816768)"
+        required: false
+        default: ""
+        type: string
+      antigravity_download_url:
+        description: "Optionaler direkter Linux-x64 .tar.gz Download-URL-Override"
+        required: false
+        default: ""
+        type: string
 
 env:
   REGISTRY: ghcr.io
@@ -62,11 +74,14 @@ jobs:
             root/defaults/autostart
             root/defaults/autostart_wayland
             root/usr/local/bin/antigravity
+            root/usr/local/bin/antigravity-ide
+            root/usr/local/bin/antigravity-update
             root/usr/bin/google-chrome-stable
             root/usr/bin/wrapped-chrome
             root/usr/bin/wrapped-antigravity
             root/usr/bin/ide-reset-workspace
             root/usr/bin/apply-keyboard-layout
+            root/etc/s6-overlay/s6-rc.d/init-antigravity-update/run
             root/etc/s6-overlay/s6-rc.d/init-antigravity-setup/run
             root/etc/s6-overlay/s6-rc.d/init-antigravity-apt/run
             root/etc/s6-overlay/s6-rc.d/init-antigravity-runtimes/run
@@ -120,13 +135,184 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
 
+      - name: Resolve latest Antigravity IDE 2.x download URL
+        id: resolve
+        env:
+          REQ_VERSION: ${{ inputs.antigravity_version || '' }}
+          REQ_URL: ${{ inputs.antigravity_download_url || '' }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys, urllib.request
+
+          explicit_url = os.environ.get("REQ_URL", "").strip()
+          requested_ver = os.environ.get("REQ_VERSION", "").strip()
+
+          if explicit_url:
+              url = explicit_url
+          elif requested_ver and "-" in requested_ver:
+              url = f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/{requested_ver}/linux-x64/Antigravity%20IDE.tar.gz"
+          else:
+              req = urllib.request.Request(
+                  "https://antigravity.google/download/",
+                  headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AntigravityDockerBuild/2.0"},
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  html = resp.read().decode("utf-8", errors="ignore")
+
+              pattern = re.compile(
+                  r"https://edgedl\.me\.gvt1\.com/edgedl/release2/[^\"'\s<>]*antigravity/stable/[^\"'\s<>]*/linux-x64/Antigravity(?:%20|\s)IDE\.tar\.gz"
+              )
+              matches = pattern.findall(html)
+              if not matches:
+                  print("ERROR: Could not find Linux x64 Antigravity IDE tarball URL on https://antigravity.google/download/", file=sys.stderr)
+                  sys.exit(1)
+
+              url = matches[0].replace(" ", "%20")
+              if requested_ver and f"/stable/{requested_ver}-" not in url:
+                  print(f"ERROR: Resolved URL ({url}) does not match requested version {requested_ver}.", file=sys.stderr)
+                  sys.exit(1)
+
+          ver_match = re.search(r"/stable/([^/]+)/linux-x64/", url)
+          version = ver_match.group(1) if ver_match else url
+
+          print(f"Resolved Antigravity IDE version: {version}")
+          print(f"Resolved Antigravity IDE URL: {url}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"url={url}\n")
+              fh.write(f"version={version}\n")
+          PY
+
+      - name: Check if image rebuild is needed
+        id: check_rebuild
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_IMAGE: ${{ steps.repo.outputs.image }}
+          LATEST_VERSION: ${{ steps.resolve.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${EVENT_NAME}" != "schedule" ]; then
+            echo "Build triggered by '${EVENT_NAME}' – rebuilding."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Montags immer neu bauen, um aktuelle Baseimage-/System-Updates mitzunehmen
+          if [ "$(date -u +%u)" = "1" ]; then
+            echo "Monday scheduled run – rebuilding for baseimage & security updates."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+
+          image = os.environ["TARGET_IMAGE"]
+          latest_ver = os.environ["LATEST_VERSION"]
+          token = os.environ.get("GH_TOKEN", "")
+          # image is ghcr.io/<owner>/<repo>
+          repo = image.split("/", 1)[1] if "/" in image else image
+
+          def write_output(val: str) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write(f"should_build={val}\n")
+
+          try:
+              tok_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull"
+              tok_headers = {}
+              if token:
+                  import base64
+                  creds = base64.b64encode(f"github-actions:{token}".encode()).decode()
+                  tok_headers["Authorization"] = f"Basic {creds}"
+              with urllib.request.urlopen(urllib.request.Request(tok_url, headers=tok_headers), timeout=15) as resp:
+                  bearer = json.loads(resp.read().decode())["token"]
+
+              accept_index = (
+                  "application/vnd.oci.image.index.v1+json, "
+                  "application/vnd.docker.distribution.manifest.list.v2+json, "
+                  "application/vnd.oci.image.manifest.v1+json, "
+                  "application/vnd.docker.distribution.manifest.v2+json"
+              )
+
+              def fetch_json(url: str, accept: str | None = None) -> dict:
+                  headers = {"Authorization": f"Bearer {bearer}"}
+                  if accept:
+                      headers["Accept"] = accept
+                  with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as resp:
+                      return json.loads(resp.read().decode())
+
+              manifest = fetch_json(f"https://ghcr.io/v2/{repo}/manifests/latest", accept_index)
+              if "manifests" in manifest:
+                  amd64_digest = None
+                  for entry in manifest["manifests"]:
+                      plat = entry.get("platform") or {}
+                      if plat.get("architecture") == "amd64" and plat.get("os") == "linux":
+                          amd64_digest = entry.get("digest")
+                          break
+                  if not amd64_digest:
+                      print("No linux/amd64 manifest in OCI index – rebuilding.")
+                      write_output("true")
+                      sys.exit(0)
+                  manifest = fetch_json(f"https://ghcr.io/v2/{repo}/manifests/{amd64_digest}", accept_index)
+
+              cfg_digest = (manifest.get("config") or {}).get("digest")
+              if not cfg_digest:
+                  print("No config digest found in manifest – rebuilding.")
+                  write_output("true")
+                  sys.exit(0)
+
+              cfg = fetch_json(f"https://ghcr.io/v2/{repo}/blobs/{cfg_digest}")
+              labels = (cfg.get("config") or {}).get("Labels") or {}
+              current_ver = labels.get("org.antigravity.ide.version", "")
+              print(f"Published GHCR :latest version: {current_ver or '(none)'}")
+              print(f"Latest upstream IDE version:    {latest_ver}")
+              if current_ver == latest_ver:
+                  print("GHCR :latest is already up to date – skipping rebuild.")
+                  write_output("false")
+              else:
+                  print("New Antigravity IDE version detected – triggering rebuild.")
+                  write_output("true")
+          except Exception as exc:
+              print(f"WARNING: Could not inspect GHCR :latest ({exc}) – rebuilding to be safe.")
+              write_output("true")
+          PY
+
+      - name: Set up Docker Buildx
+        if: steps.check_rebuild.outputs.should_build == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: steps.check_rebuild.outputs.should_build == 'true' && github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        if: steps.check_rebuild.outputs.should_build == 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.repo.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
       - name: Build and push image
+        if: steps.check_rebuild.outputs.should_build == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.antigravity.ide.version=${{ steps.resolve.outputs.version }}
+            org.antigravity.ide.url=${{ steps.resolve.outputs.url }}
+          build-args: |
+            ANTIGRAVITY_DOWNLOAD_URL=${{ steps.resolve.outputs.url }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

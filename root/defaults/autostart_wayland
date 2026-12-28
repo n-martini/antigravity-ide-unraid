@@ -7,5 +7,5 @@ if [ -r /etc/profile.d/dev-env.sh ]; then
   . /etc/profile.d/dev-env.sh
 fi
 
-# Antigravity IDE maximiert im konfigurierten Workspace starten
+# Antigravity IDE 2.x starten (stellt letzte Session wieder her; /workspace nur beim Erststart)
 /usr/bin/wrapped-antigravity &

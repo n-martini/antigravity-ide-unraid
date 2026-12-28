@@ -1,6 +1,8 @@
 {
+  "update.mode": "none",
   "window.dialogStyle": "custom",
   "files.simpleDialog.enable": true,
+  "files.dialog.defaultPath": "/workspace",
   "window.openFoldersInNewWindow": "off",
   "window.openFilesInNewWindow": "off",
   "window.restoreWindows": "one",

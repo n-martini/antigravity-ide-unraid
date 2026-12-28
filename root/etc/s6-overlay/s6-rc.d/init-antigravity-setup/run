@@ -9,7 +9,7 @@ log() {
 
 WORKSPACE="${WORKSPACE_DIR:-/workspace}"
 CONFIG_HELPER="/usr/local/lib/antigravity/config-helper.py"
-PRODUCT_JSON="/usr/share/antigravity/resources/app/product.json"
+PRODUCT_JSON="/opt/antigravity-ide/resources/app/product.json"
 ABC_UID="$(id -u abc)"
 ABC_GID="$(id -g abc)"
 
@@ -31,8 +31,8 @@ ensure_owner() {
   fi
 }
 
-# dataFolderName dynamisch aus product.json bestimmen (Fallback: .antigravity)
-DATA_FOLDER_NAME=".antigravity"
+# dataFolderName dynamisch aus product.json bestimmen (Fallback: .antigravity-ide)
+DATA_FOLDER_NAME=".antigravity-ide"
 if [ -f "${PRODUCT_JSON}" ] && command -v jq >/dev/null 2>&1; then
   DETECTED_FOLDER="$(jq -r '.dataFolderName // empty' "${PRODUCT_JSON}" 2>/dev/null || true)"
   if [ -n "${DETECTED_FOLDER}" ] && [[ "${DETECTED_FOLDER}" != */* ]]; then
@@ -92,6 +92,49 @@ if [ "${WORKSPACE}" != "/config/workspace" ] && [ ! -e "/config/workspace" ] && 
   chown -h "${ABC_UID}:${ABC_GID}" /config/workspace || true
 fi
 
+# Einmalige v1.x → v2.x Cache-Migration (Settings, Extensions & /config/.local bleiben unberührt)
+V2_MARKER="/config/antigravity-data/.migrated-v2"
+if [ ! -f "${V2_MARKER}" ]; then
+  LEGACY_CACHE_DIRS=(
+    "Cache"
+    "CachedData"
+    "GPUCache"
+    "Code Cache"
+    "DawnCache"
+    "DawnGraphiteCache"
+    "DawnWebGPUCache"
+  )
+  CLEARED_CACHES=()
+  for cache_name in "${LEGACY_CACHE_DIRS[@]}"; do
+    cache_path="/config/antigravity-data/${cache_name}"
+    if [ -d "${cache_path}" ]; then
+      rm -rf "${cache_path}"
+      CLEARED_CACHES+=("${cache_name}")
+    fi
+  done
+  if [ "${#CLEARED_CACHES[@]}" -gt 0 ] || [ -d "/config/.antigravity" ]; then
+    log "Migration auf Antigravity IDE 2.x: Legacy-Caches bereinigt (${CLEARED_CACHES[*]:-keine gefunden}); User-Settings, Extensions und /config/.local bleiben erhalten."
+  fi
+  RELEASE_INFO="antigravity-ide-2.x"
+  if [ -r /opt/antigravity-ide/.antigravity-release ]; then
+    RELEASE_INFO="$(cat /opt/antigravity-ide/.antigravity-release 2>/dev/null || echo 'antigravity-ide-2.x')"
+  fi
+  printf 'migrated_at=%s\nrelease=%s\n' "$(date -Iseconds)" "${RELEASE_INFO}" >"${V2_MARKER}"
+  ensure_owner "${V2_MARKER}"
+fi
+
+# Einmaliges Cleanup verwaister Singleton-Lockfiles beim Container-Boot
+# (vor dem Start von Openbox/Selkies – niemals bei laufenden Folgeaufrufen im Wrapper!)
+for lock_dir in \
+  "/config/antigravity-data" \
+  "/config/.config/Antigravity" \
+  "/config/.config/Antigravity IDE"; do
+  rm -f \
+    "${lock_dir}/SingletonLock" \
+    "${lock_dir}/SingletonCookie" \
+    "${lock_dir}/SingletonSocket"
+done
+
 # JSONC-sicherer Merge für argv.json und settings.json (bestehende Nutzerwerte bleiben erhalten)
 merge_managed_json() {
   local target="$1"
@@ -131,12 +174,12 @@ merge_managed_json \
   "password-store,enable-crash-reporter,disable-chromium-sandbox" \
   "argv.json"
 
-# settings.json mit simpleDialog, custom dialogStyle & Watcher-Excludes gegen Freezes sicherstellen
+# settings.json mit update.mode=none, simpleDialog, defaultPath & Watcher-Excludes sicherstellen
 SETTINGS_JSON="/config/antigravity-data/User/settings.json"
 merge_managed_json \
   "${SETTINGS_JSON}" \
   "/defaults/antigravity/settings.json" \
-  "window.dialogStyle,files.simpleDialog.enable,window.openFoldersInNewWindow,window.openFilesInNewWindow,window.restoreWindows,window.titleBarStyle,search.followSymlinks,git.autoRepositoryDetection,files.watcherExclude" \
+  "update.mode,window.dialogStyle,files.simpleDialog.enable,files.dialog.defaultPath,window.openFoldersInNewWindow,window.openFilesInNewWindow,window.restoreWindows,window.titleBarStyle,search.followSymlinks,git.autoRepositoryDetection,files.watcherExclude" \
   "settings.json"
 
 # Openbox-/labwc-Autostart & Menü pflegen (Migration alter Chrome-only-Defaults & Menü-v2)

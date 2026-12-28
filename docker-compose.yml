@@ -15,6 +15,7 @@ services:
       - TITLE=Antigravity IDE
       - KEYBOARD_LAYOUT=de          # z. B. de, de:nodeadkeys, de,us
       - DEV_RUNTIMES=python@3.12,node@lts   # Kommagetrennte mise-Spezifikationen (oder 'none')
+      - AUTO_UPDATE_IDE=true                # Prüft bei jedem Container-Start auf neue IDE-2.x-Versionen
       - MISE_NOT_FOUND_AUTO_INSTALL=false   # Verhindert stilles Nachinstallieren beim Projektwechsel
       - EXTRA_APT_PACKAGES=         # z. B. ffmpeg libgl1 (alternativ /config/apt-packages.txt)
       - WORKSPACE_DIR=/workspace
@@ -23,8 +24,8 @@ services:
       # - PASSWORD=change-me-strong-password
       # Optional: Hardware-Encoding Render-Node für Selkies (nur zusammen mit /dev/dri unten aktivieren)
       # - DRINODE=/dev/dri/renderD128
-      # IDE GPU-Modus: 'off' (Standard, stabiles Software-Rendering), 'auto' oder 'on'
-      - IDE_GPU=off
+      # IDE GPU-Modus: 'auto' (Standard: --disable-gpu nur ohne /dev/dri/render*), 'off' oder 'on'
+      - IDE_GPU=auto
       # Legacy-Override für Software-Rendering (überschreibt IDE_GPU)
       # - DISABLE_GPU=false
       # Optional: Experimenteller Wayland-Modus (Default: false = Openbox/X11)

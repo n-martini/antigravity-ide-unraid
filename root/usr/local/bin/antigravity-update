@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG_PREFIX="[antigravity-update]"
+INSTALL_DIR="/opt/antigravity-ide"
+STAGE_DIR="/opt/antigravity-ide.new"
+OLD_DIR="/opt/antigravity-ide.old"
+RELEASE_FILE="${INSTALL_DIR}/.antigravity-release"
+DATA_DIR="/config/antigravity-data"
+TMP_ARCHIVE=""
+
+BUILD_MODE="false"
+CHECK_ONLY="false"
+FORCE_UPDATE="false"
+RESTART_AFTER="false"
+
+log() {
+  echo "${LOG_PREFIX} $*"
+}
+
+cleanup() {
+  if [ -n "${TMP_ARCHIVE}" ] && [ -e "${TMP_ARCHIVE}" ]; then
+    rm -f "${TMP_ARCHIVE}"
+  fi
+  if [ -d "${STAGE_DIR}" ]; then
+    rm -rf "${STAGE_DIR}"
+  fi
+}
+trap cleanup EXIT
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --build)
+      BUILD_MODE="true"
+      shift
+      ;;
+    --check-only)
+      CHECK_ONLY="true"
+      shift
+      ;;
+    --force)
+      FORCE_UPDATE="true"
+      shift
+      ;;
+    --restart)
+      RESTART_AFTER="true"
+      shift
+      ;;
+    -h|--help)
+      echo "Verwendung: antigravity-update [--build] [--check-only] [--force] [--restart]"
+      exit 0
+      ;;
+    *)
+      echo "${LOG_PREFIX} Unbekanntes Argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+RESOLVE_TIMEOUT=15
+if [ "${BUILD_MODE}" = "true" ]; then
+  RESOLVE_TIMEOUT=30
+fi
+
+extract_version() {
+  local url="$1"
+  python3 - "$url" <<'PY'
+import re, sys
+url = sys.argv[1]
+m = re.search(r"/stable/([^/]+)/linux-x64/", url)
+print(m.group(1) if m else url)
+PY
+}
+
+resolve_latest_url() {
+  python3 - "${RESOLVE_TIMEOUT}" <<'PY'
+import os, re, sys, urllib.request
+
+timeout = int(sys.argv[1])
+explicit_url = os.environ.get("ANTIGRAVITY_DOWNLOAD_URL", "").strip()
+requested_ver = os.environ.get("ANTIGRAVITY_VERSION", "").strip()
+
+if explicit_url:
+    print(explicit_url)
+    sys.exit(0)
+
+if requested_ver and "-" in requested_ver:
+    print(
+        f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+        f"{requested_ver}/linux-x64/Antigravity%20IDE.tar.gz"
+    )
+    sys.exit(0)
+
+req = urllib.request.Request(
+    "https://antigravity.google/download/",
+    headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AntigravityUpdater/2.0"},
+)
+with urllib.request.urlopen(req, timeout=timeout) as resp:
+    html = resp.read().decode("utf-8", errors="ignore")
+
+# Nur das offizielle IDE-Archiv (edgedl.me.gvt1.com), NICHT die Chat-App (antigravity-hub)
+pattern = re.compile(
+    r"https://edgedl\.me\.gvt1\.com/edgedl/release2/[^\"'\s<>]*antigravity/stable/[^\"'\s<>]*/linux-x64/Antigravity(?:%20|\s)IDE\.tar\.gz"
+)
+matches = pattern.findall(html)
+if not matches:
+    print(
+        "ERROR: Konnte keine Linux-x64 Antigravity-IDE-URL auf https://antigravity.google/download/ finden.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+url = matches[0].replace(" ", "%20")
+if requested_ver and f"/stable/{requested_ver}-" not in url:
+    print(
+        f"ERROR: Gefundene URL ({url}) passt nicht zu ANTIGRAVITY_VERSION={requested_ver}. "
+        "Bitte vollständiges <version>-<build-id> oder ANTIGRAVITY_DOWNLOAD_URL angeben.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+
+print(url)
+PY
+}
+
+RESOLVED_URL="$(resolve_latest_url)"
+RESOLVED_VERSION="$(extract_version "${RESOLVED_URL}")"
+
+INSTALLED_URL=""
+INSTALLED_VERSION="nicht installiert"
+HAD_INSTALL="false"
+if [ -x "${INSTALL_DIR}/antigravity-ide" ]; then
+  HAD_INSTALL="true"
+  if [ -r "${RELEASE_FILE}" ]; then
+    INSTALLED_URL="$(head -n 1 "${RELEASE_FILE}" 2>/dev/null | tr -d '\r\n' || true)"
+    if [ -n "${INSTALLED_URL}" ]; then
+      INSTALLED_VERSION="$(extract_version "${INSTALLED_URL}")"
+    else
+      INSTALLED_VERSION="unbekannt"
+    fi
+  else
+    INSTALLED_VERSION="unbekannt"
+  fi
+fi
+
+if [ "${HAD_INSTALL}" = "true" ] && [ "${INSTALLED_URL}" = "${RESOLVED_URL}" ] && [ "${FORCE_UPDATE}" = "false" ]; then
+  log "Antigravity IDE ist bereits aktuell (${RESOLVED_VERSION})."
+  exit 0
+fi
+
+if [ "${CHECK_ONLY}" = "true" ]; then
+  log "Update verfügbar: ${INSTALLED_VERSION} -> ${RESOLVED_VERSION}"
+  log "Download-URL: ${RESOLVED_URL}"
+  exit 0
+fi
+
+log "Lade Antigravity IDE ${RESOLVED_VERSION} herunter (${RESOLVED_URL})..."
+TMP_ARCHIVE="$(mktemp /tmp/antigravity-ide.XXXXXX.tar.gz)"
+curl -fsSL --connect-timeout 15 --max-time 300 --retry 3 --retry-delay 2 -o "${TMP_ARCHIVE}" "${RESOLVED_URL}"
+
+log "Prüfe Archiv-Integrität..."
+gzip -t "${TMP_ARCHIVE}"
+tar -tzf "${TMP_ARCHIVE}" >/dev/null
+
+log "Entpacke nach ${STAGE_DIR}..."
+rm -rf "${STAGE_DIR}"
+mkdir -p "${STAGE_DIR}"
+tar -xzf "${TMP_ARCHIVE}" --strip-components=1 -C "${STAGE_DIR}"
+
+test -x "${STAGE_DIR}/antigravity-ide"
+test -x "${STAGE_DIR}/bin/antigravity-ide"
+printf '%s\n' "${RESOLVED_URL}" >"${STAGE_DIR}/.antigravity-release"
+
+# Atomarer Austausch von /opt/antigravity-ide (bei Fehlern bleibt die Vorversion intakt)
+rm -rf "${OLD_DIR}"
+if [ -d "${INSTALL_DIR}" ]; then
+  mv "${INSTALL_DIR}" "${OLD_DIR}"
+fi
+if ! mv "${STAGE_DIR}" "${INSTALL_DIR}"; then
+  if [ -d "${OLD_DIR}" ] && [ ! -d "${INSTALL_DIR}" ]; then
+    mv "${OLD_DIR}" "${INSTALL_DIR}"
+  fi
+  echo "${LOG_PREFIX} ERROR: Atomarer Austausch nach ${INSTALL_DIR} fehlgeschlagen." >&2
+  exit 1
+fi
+rm -rf "${OLD_DIR}"
+
+# Icons aktualisieren
+mkdir -p /usr/share/selkies/www /usr/share/pixmaps
+ICON_SRC=""
+for candidate in \
+  "${INSTALL_DIR}/resources/app/resources/linux/code.png" \
+  "${INSTALL_DIR}/resources/app/extensions/agy/img/logo.png"; do
+  if [ -f "${candidate}" ]; then
+    ICON_SRC="${candidate}"
+    break
+  fi
+done
+if [ -z "${ICON_SRC}" ]; then
+  ICON_SRC="$(find "${INSTALL_DIR}/resources/app" -maxdepth 4 \( -iname '*icon*.png' -o -iname '*logo*.png' \) 2>/dev/null | head -n 1 || true)"
+fi
+if [ -n "${ICON_SRC}" ]; then
+  cp -f "${ICON_SRC}" /usr/share/selkies/www/icon.png
+  cp -f "${ICON_SRC}" /usr/share/pixmaps/antigravity-ide.png
+  chmod 0644 /usr/share/selkies/www/icon.png /usr/share/pixmaps/antigravity-ide.png
+elif [ "${BUILD_MODE}" = "true" ]; then
+  log "WARNUNG: Kein Antigravity-PNG gefunden, behalte Standard-Selkies-Icon."
+fi
+
+# Im Live-Betrieb nur V8-/Electron-Bytecode-Caches leeren (Settings, Extensions & /config/.local bleiben erhalten)
+if [ "${BUILD_MODE}" = "false" ] && [ "${HAD_INSTALL}" = "true" ]; then
+  for cache_dir in "${DATA_DIR}/CachedData" "${DATA_DIR}/Code Cache"; do
+    if [ -d "${cache_dir}" ]; then
+      rm -rf "${cache_dir}"
+    fi
+  done
+  log "Antigravity IDE erfolgreich aktualisiert: ${INSTALLED_VERSION} -> ${RESOLVED_VERSION}."
+else
+  log "Antigravity IDE ${RESOLVED_VERSION} erfolgreich installiert."
+fi
+
+if [ "${BUILD_MODE}" = "false" ] && [ "${RESTART_AFTER}" = "true" ]; then
+  if pgrep -f '/opt/antigravity-ide/antigravity-ide' >/dev/null 2>&1; then
+    log "Starte laufende Antigravity IDE nach Update sauber neu..."
+    if command -v s6-setuidgid >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
+      s6-setuidgid abc env DISPLAY="${DISPLAY:-:1}" HOME="/config" /usr/bin/wrapped-antigravity --restart >/dev/null 2>&1 &
+    else
+      env DISPLAY="${DISPLAY:-:1}" HOME="/config" /usr/bin/wrapped-antigravity --restart >/dev/null 2>&1 &
+    fi
+  fi
+fi

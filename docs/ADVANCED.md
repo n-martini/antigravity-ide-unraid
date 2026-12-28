@@ -30,7 +30,7 @@ flowchart LR
     IDE --> Workspace["/workspace\n(Projects)"]
 ```
 
-- **s6-overlay v3 integration:** Custom init services run cleanly between `init-config` and `init-config-end` (`init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). User mounts on `/custom-cont-init.d` are never overwritten.
+- **s6-overlay v3 integration:** Custom init services run cleanly between `init-config` and `init-config-end` (`init-antigravity-update` → `init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). User mounts on `/custom-cont-init.d` are never overwritten.
 - **Note on `PIXELFLUX_WAYLAND`:** The image defaults to `PIXELFLUX_WAYLAND=false` so the proven **Openbox + Xvfb + Selkies** stack runs (full support for right-click menu, `setxkbmap`, clipboard, and Electron stability). You can opt in to `PIXELFLUX_WAYLAND=true` (`labwc` autostart and menu configs are included).
 - **`START_DOCKER=false`:** Disables the base image's optional DinD daemon while keeping `docker-cli` ready for an optional host `/var/run/docker.sock` mount.
 
@@ -58,7 +58,8 @@ All paths below are exported via `/etc/profile.d/dev-env.sh` to both interactive
 Additional persistent files under `/config`:
 - `/config/antigravity-data` — IDE settings, workspace state, credentials
 - `/config/antigravity-extensions` — Installed IDE extensions
-- `/config/.antigravity/argv.json` — Contains `"password-store": "basic"` and `"disable-chromium-sandbox": true` (path resolved dynamically from `product.json` `dataFolderName`)
+- `/config/.antigravity-ide/argv.json` — Contains `"password-store": "basic"` and `"disable-chromium-sandbox": true` (path resolved dynamically from `/opt/antigravity-ide/resources/app/product.json` `dataFolderName`)
+- `/config/antigravity-data/.migrated-v2` — One-time migration marker confirming legacy v1.x cache cleanup completed
 - `/config/.local/state/antigravity/launch.log` — Startup and diagnostics log for `wrapped-antigravity`
 - `/config/apt-packages.txt` — Optional persistent APT package list (one package per line, `#` for comments)
 
@@ -190,7 +191,7 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
 ## GPU Passthrough (`/dev/dri` & NVIDIA)
 
 - **Intel / AMD iGPU (Unraid):** Click **Add another Path, Port, Variable, Label or Device** → select **Config Type: `Device`** → enter `/dev/dri` (or add `--device=/dev/dri` to **Extra Parameters**), and optionally set `DRINODE=/dev/dri/renderD128` for Selkies hardware video encoding. *(Note: an empty `Type="Device"` field in Unraid templates causes `dockerMan` to pass `--device=''`, which is why it is not pre-populated in the XML.)*
-- **IDE GPU mode (`IDE_GPU`):** Defaults to `off` (stable software rendering via `--disable-gpu`, SwiftShader fallback) independently of `DRINODE`. Set `IDE_GPU=auto` to enable hardware rendering when `/dev/dri/renderD*` or `/dev/dri/card*` is readable and writable by user `abc`, or `IDE_GPU=on` to request it explicitly (with automatic fallback if `/dev/dri` is inaccessible).
+- **IDE GPU mode (`IDE_GPU`):** Defaults to `auto` (enables hardware rendering only when `/dev/dri/render*` is readable and writable by user `abc`; otherwise automatically passes `--disable-gpu` for SwiftShader software rendering), independently of `DRINODE`. Set `IDE_GPU=off` to always force software rendering, or `IDE_GPU=on` to request hardware rendering explicitly (with automatic fallback if `/dev/dri/render*` is inaccessible).
 - Legacy override: `DISABLE_GPU=true` always forces `--disable-gpu` regardless of `IDE_GPU`.
 - **NVIDIA GPUs:** See the commented `deploy.resources.reservations.devices` block in [docker-compose.yml](../docker-compose.yml) (requires `nvidia-container-toolkit`).
 
@@ -220,7 +221,7 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
 
 ### OAuth Login Fails or Keyring Dialog Hangs
 - All calls to `/usr/bin/google-chrome-stable` are wrapped with `--no-sandbox --password-store=basic`.
-- Verify `/config/.antigravity/argv.json` contains `"password-store": "basic"`.
+- Verify `/config/.antigravity-ide/argv.json` contains `"password-store": "basic"`.
 
 ### Unraid FUSE (`shfs`) & Host `inotify` Limits
 - If `/config` resides on Unraid FUSE (`/mnt/user/...` backed by `fuse.shfs`), SQLite (`state.vscdb`) and LevelDB locking can stall when switching projects. Use an **Exclusive Share** (Cache-only `appdata`) or mount a direct pool path (e.g. `/mnt/cache/appdata/antigravity` if a pool named `cache` exists). `init-antigravity-setup` logs a warning on startup when FUSE is detected.
@@ -230,10 +231,19 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
   ```
 
 ### Restarting the IDE, Frozen Folder Dialog, Lockfiles & Logs
-- By default, `/config/antigravity-data/User/settings.json` sets `"files.simpleDialog.enable": true` (replaces the native GTK/portal file and folder picker), `"window.dialogStyle": "custom"` (custom in-IDE message dialogs such as *Save Changes?*), `"window.openFoldersInNewWindow": "off"` (switches projects inside the same window), and extended `files.watcherExclude` rules. Existing JSON/JSONC `settings.json` files are merged safely per key on startup without overwriting your custom values.
+- By default, `/config/antigravity-data/User/settings.json` sets `"update.mode": "none"` (updates happen via Docker/GHCR image rebuilds), `"files.simpleDialog.enable": true` (replaces the native GTK/portal file and folder picker), `"files.dialog.defaultPath": "/workspace"`, `"window.dialogStyle": "custom"` (custom in-IDE message dialogs such as *Save Changes?*), `"window.openFoldersInNewWindow": "off"` (switches projects inside the same window), and extended `files.watcherExclude` rules. Existing JSON/JSONC `settings.json` files are merged safely per key on startup without overwriting your custom values.
+- On autostart, `/workspace` is only passed on the very first run (when no `storage.json` exists yet) so Antigravity IDE 2.x restores your last project cleanly instead of opening duplicate windows.
 - `wrapped-antigravity` also hardens GTK/D-Bus (`NO_AT_BRIDGE=1`, `GTK_A11Y=none`, `GTK_USE_PORTAL=0`, and `DBUS_SESSION_BUS_ADDRESS=disabled:` when no reachable session bus exists), and Openbox places dialog windows centered on top (`layer=above`, `focusNew=yes`). A **window list submenu** is included in the right-click desktop menu so hidden dialogs or windows can always be brought forward.
-- All Antigravity entry points (`.desktop` files including OAuth URL callbacks, and `/usr/local/bin/antigravity` shim) route through `/usr/bin/wrapped-antigravity` so a single profile and IPC socket are always used.
-- **Right-click on desktop → "Antigravity neu starten"** sends `SIGTERM` to the main process first (allowing up to 20s to close SQLite `state.vscdb` cleanly), cleans up remaining processes and `SingletonLock` / `SingletonCookie` / `SingletonSocket`, and relaunches the IDE.
+- All Antigravity entry points (custom `.desktop` files under `/usr/share/applications/` including OAuth URL handlers for `antigravity-ide://` and `antigravity://`, plus shims at `/usr/local/bin/antigravity` and `/usr/local/bin/antigravity-ide`) route through `/usr/bin/wrapped-antigravity` so a single profile and IPC socket are always used.
+- Stale `SingletonLock` / `SingletonCookie` / `SingletonSocket` cleanup only runs once at container boot (in `init-antigravity-setup`) and after an explicit `--restart` / `--reset-workspace`, never during normal follow-up window launches.
+- **Automatic updates (`AUTO_UPDATE_IDE=true`):** On every container start, `init-antigravity-update` runs `/usr/local/bin/antigravity-update` to check `https://antigravity.google/download/` and atomically replace `/opt/antigravity-ide` if a newer Linux x64 IDE 2.x build is available (clearing only `CachedData` and `Code Cache`; settings, extensions, login, and `/config/.local` stay untouched). If offline or download fails, startup continues with the installed version. Set `AUTO_UPDATE_IDE=false` to disable.
+- **Manual on-demand update (running container):**
+  ```bash
+  docker exec antigravity-ide /usr/local/bin/antigravity-update --check-only
+  docker exec antigravity-ide /usr/local/bin/antigravity-update --restart
+  ```
+- **Custom build pinning:** Pass `--build-arg ANTIGRAVITY_VERSION=<ver>-<build-id>` (or `ANTIGRAVITY_DOWNLOAD_URL=<url>`) when building locally, or trigger `workflow_dispatch` inputs in GitHub Actions.
+- **Right-click on desktop → "Antigravity neu starten"** sends `SIGTERM` to the main process first (allowing up to 20s to close SQLite `state.vscdb` cleanly), cleans up remaining processes and lockfiles, and relaunches the IDE.
 - **Right-click on desktop → "Antigravity zurücksetzen (Workspace)"** (or run from Unraid/host terminal) resets only the last opened workspace/session state while keeping login, extensions, `settings.json`, and `mise`/`uv` runtimes intact:
   ```bash
   docker exec -d -u abc -e DISPLAY=:1 antigravity-ide /usr/bin/ide-reset-workspace
@@ -254,5 +264,5 @@ If you fork this repository under your own GitHub account:
    - [docker-compose.yml](../docker-compose.yml) (`image:`)
    - Download URLs in [UNRAID_QUICK_SETUP.md](UNRAID_QUICK_SETUP.md) / [UNRAID_QUICK_SETUP.de.md](UNRAID_QUICK_SETUP.de.md)
 2. In GitHub: **Settings → Actions → General → Workflow permissions** → enable **Read and write permissions**.
-3. Push to `main` — [build-and-push.yml](../.github/workflows/build-and-push.yml) validates all scripts/configs and pushes the image to GHCR (also runs weekly on Mondays at 04:00 UTC).
+3. Push to `main` — [build-and-push.yml](../.github/workflows/build-and-push.yml) validates all scripts/configs and pushes the image to GHCR. Scheduled runs check upstream daily at 04:00 UTC and rebuild automatically whenever a new Antigravity IDE 2.x version is published (plus weekly Monday baseimage rebuilds).
 4. Set the created GitHub Package visibility to **Public** under **Package settings**.

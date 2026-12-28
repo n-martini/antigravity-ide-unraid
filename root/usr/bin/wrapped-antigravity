@@ -19,10 +19,17 @@ elif command -v dbus-send >/dev/null 2>&1; then
   fi
 fi
 
-BIN="/usr/bin/antigravity"
+INSTALL_DIR="/opt/antigravity-ide"
+BIN="${INSTALL_DIR}/bin/antigravity-ide"
+if [ ! -x "${BIN}" ]; then
+  BIN="${INSTALL_DIR}/antigravity-ide"
+fi
+RELEASE_FILE="${INSTALL_DIR}/.antigravity-release"
+
 DATA_DIR="/config/antigravity-data"
 EXTENSIONS_DIR="/config/antigravity-extensions"
-ALT_DATA_DIR="${HOME:-/config}/.config/Antigravity"
+ALT_DATA_DIR="${HOME:-/config}/.config/Antigravity IDE"
+LEGACY_DATA_DIR="${HOME:-/config}/.config/Antigravity"
 WORKSPACE="${WORKSPACE_DIR:-/workspace}"
 LOG_DIR="/config/.local/state/antigravity"
 LOG_FILE="${LOG_DIR}/launch.log"
@@ -40,14 +47,14 @@ get_main_pids() {
     [ -r "/proc/${pid}/cmdline" ] || continue
     cmdline="$(tr '\0' ' ' <"/proc/${pid}/cmdline" 2>/dev/null || true)"
     case "${cmdline}" in
-      *"/usr/share/antigravity/antigravity"*)
+      *"/opt/antigravity-ide/antigravity-ide"*)
         case "${cmdline}" in
           *"--type="*) ;;
           *) printf '%s\n' "${pid}" ;;
         esac
         ;;
     esac
-  done < <(pgrep -f '/usr/share/antigravity/antigravity' 2>/dev/null || true)
+  done < <(pgrep -f '/opt/antigravity-ide/antigravity-ide' 2>/dev/null || true)
 }
 
 is_main_running() {
@@ -55,7 +62,7 @@ is_main_running() {
 }
 
 is_any_running() {
-  pgrep -f '/usr/share/antigravity/' >/dev/null 2>&1
+  pgrep -f '/opt/antigravity-ide/' >/dev/null 2>&1
 }
 
 stop_antigravity() {
@@ -79,7 +86,7 @@ stop_antigravity() {
   done
 
   if is_any_running; then
-    pkill -TERM -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
+    pkill -TERM -f '/opt/antigravity-ide/' >/dev/null 2>&1 || true
     for _ in 1 2 3 4 5; do
       if ! is_any_running; then
         return 0
@@ -90,7 +97,7 @@ stop_antigravity() {
 
   if is_any_running; then
     log "Erzwinge Beendigung verbliebener Prozesse (SIGKILL)..."
-    pkill -KILL -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
+    pkill -KILL -f '/opt/antigravity-ide/' >/dev/null 2>&1 || true
     sleep 1
   fi
 }
@@ -102,7 +109,10 @@ cleanup_locks() {
     "${DATA_DIR}/SingletonSocket" \
     "${ALT_DATA_DIR}/SingletonLock" \
     "${ALT_DATA_DIR}/SingletonCookie" \
-    "${ALT_DATA_DIR}/SingletonSocket"
+    "${ALT_DATA_DIR}/SingletonSocket" \
+    "${LEGACY_DATA_DIR}/SingletonLock" \
+    "${LEGACY_DATA_DIR}/SingletonCookie" \
+    "${LEGACY_DATA_DIR}/SingletonSocket"
 }
 
 reset_workspace_state() {
@@ -118,6 +128,8 @@ reset_workspace_state() {
 }
 
 # Optionale Steuer-Argumente (--restart / --reset-workspace)
+# Wichtig: Lockfile-Bereinigung erfolgt im regulären Betrieb NUR beim Container-Boot
+# (init-antigravity-setup) sowie hier nach kontrolliertem Stopp – nie bei Folgeaufrufen!
 if [ "${1:-}" = "--reset-workspace" ]; then
   shift
   log "Workspace-Reset angefordert – beende laufende Antigravity-Prozesse..."
@@ -128,22 +140,18 @@ elif [ "${1:-}" = "--restart" ]; then
   shift
   log "Neustart angefordert – beende laufende Antigravity-Prozesse..."
   stop_antigravity
-fi
-
-# Verwaiste Singleton-Lockfiles bereinigen, wenn keine Instanz läuft
-if ! is_main_running && ! is_any_running; then
   cleanup_locks
 fi
 
 EXTRA_FLAGS=()
 
-# GPU-Erkennung: IDE_GPU (off | auto | on, Default: off) und Legacy-Flag DISABLE_GPU=true
+# GPU-Erkennung: IDE_GPU (auto | off | on, Default: auto) und Legacy-Flag DISABLE_GPU=true
 has_accessible_gpu() {
   if [ "${DISABLE_GPU:-false}" = "true" ]; then
     return 1
   fi
   local dev
-  for dev in /dev/dri/renderD* /dev/dri/card*; do
+  for dev in /dev/dri/render*; do
     if [ -e "${dev}" ] && [ -r "${dev}" ] && [ -w "${dev}" ]; then
       return 0
     fi
@@ -151,37 +159,37 @@ has_accessible_gpu() {
   return 1
 }
 
-IDE_GPU_MODE="$(printf '%s' "${IDE_GPU:-off}" | tr '[:upper:]' '[:lower:]')"
+IDE_GPU_MODE="$(printf '%s' "${IDE_GPU:-auto}" | tr '[:upper:]' '[:lower:]')"
 if [ "${DISABLE_GPU:-false}" = "true" ]; then
   EXTRA_FLAGS+=(--disable-gpu)
   GPU_MODE="software (--disable-gpu, DISABLE_GPU=true)"
 else
   case "${IDE_GPU_MODE}" in
+    auto)
+      if has_accessible_gpu; then
+        GPU_MODE="hardware (/dev/dri/render*, IDE_GPU=auto)"
+      else
+        EXTRA_FLAGS+=(--disable-gpu)
+        GPU_MODE="software (--disable-gpu, IDE_GPU=auto)"
+      fi
+      ;;
     off|false|0)
       EXTRA_FLAGS+=(--disable-gpu)
       GPU_MODE="software (--disable-gpu, IDE_GPU=off)"
       ;;
     on|true|1)
       if has_accessible_gpu; then
-        GPU_MODE="hardware (/dev/dri, IDE_GPU=on)"
+        GPU_MODE="hardware (/dev/dri/render*, IDE_GPU=on)"
       else
         EXTRA_FLAGS+=(--disable-gpu)
         GPU_MODE="software (--disable-gpu, IDE_GPU=on fallback)"
-        log "WARNUNG: IDE_GPU=on gesetzt, aber kein les-/schreibbares /dev/dri gefunden – falle auf Software-Rendering zurück."
-      fi
-      ;;
-    auto)
-      if has_accessible_gpu; then
-        GPU_MODE="hardware (/dev/dri, IDE_GPU=auto)"
-      else
-        EXTRA_FLAGS+=(--disable-gpu)
-        GPU_MODE="software (--disable-gpu, IDE_GPU=auto)"
+        log "WARNUNG: IDE_GPU=on gesetzt, aber kein les-/schreibbares /dev/dri/render* gefunden – falle auf Software-Rendering zurück."
       fi
       ;;
     *)
       EXTRA_FLAGS+=(--disable-gpu)
       GPU_MODE="software (--disable-gpu, IDE_GPU=${IDE_GPU_MODE} unbekannt)"
-      log "HINWEIS: Unbekannter IDE_GPU-Wert '${IDE_GPU_MODE}' (erlaubt: off, auto, on) – nutze Software-Rendering."
+      log "HINWEIS: Unbekannter IDE_GPU-Wert '${IDE_GPU_MODE}' (erlaubt: auto, off, on) – nutze Software-Rendering."
       ;;
   esac
 fi
@@ -223,13 +231,19 @@ if is_cli_mode "$@"; then
     "$@"
 fi
 
-# Standardmäßig den konfigurierten Workspace öffnen, falls keine Ziele übergeben wurden
+# Workspace-Argument: /workspace nur beim allerersten Start ohne vorhandene Session übergeben,
+# damit Antigravity IDE 2.x bestehende Projekte sauber wiederherstellt und keine doppelten Fenster öffnet.
 TARGET_ARGS=("$@")
-if [ "${#TARGET_ARGS[@]}" -eq 0 ] && [ -d "${WORKSPACE}" ]; then
+if [ "${#TARGET_ARGS[@]}" -eq 0 ] && [ ! -f "${DATA_DIR}/User/globalStorage/storage.json" ] && ! is_main_running && [ -d "${WORKSPACE}" ]; then
   TARGET_ARGS=("${WORKSPACE}")
 fi
 
-log "Starte Antigravity | GPU: ${GPU_MODE} | Workspace: ${TARGET_ARGS[*]:-(none)} | Data: ${DATA_DIR}"
+RELEASE_INFO="unbekannt"
+if [ -r "${RELEASE_FILE}" ]; then
+  RELEASE_INFO="$(cat "${RELEASE_FILE}" 2>/dev/null || echo 'unbekannt')"
+fi
+
+log "Starte Antigravity IDE 2.x | GPU: ${GPU_MODE} | Args: ${TARGET_ARGS[*]:-(session-restore)} | Data: ${DATA_DIR} | Release: ${RELEASE_INFO}"
 
 exec "${BIN}" \
   --no-sandbox \

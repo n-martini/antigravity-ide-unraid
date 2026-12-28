@@ -30,7 +30,7 @@ flowchart LR
     IDE --> Workspace["/workspace\n(Projekte)"]
 ```
 
-- **s6-overlay v3 Integration:** Eigene Init-Services laufen sauber zwischen `init-config` und `init-config-end` (`init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). Nutzer-Mounts auf `/custom-cont-init.d` werden niemals überschrieben.
+- **s6-overlay v3 Integration:** Eigene Init-Services laufen sauber zwischen `init-config` und `init-config-end` (`init-antigravity-update` → `init-antigravity-setup` → `init-antigravity-apt` → `init-antigravity-runtimes`). Nutzer-Mounts auf `/custom-cont-init.d` werden niemals überschrieben.
 - **Hinweis zu `PIXELFLUX_WAYLAND`:** Standardmäßig ist `PIXELFLUX_WAYLAND=false` gesetzt, damit der bewährte **Openbox + Xvfb + Selkies**-Stack läuft (volle Kompatibilität mit Rechtsklickmenü, `setxkbmap`, Clipboard und Electron). Bei Bedarf kannst du `PIXELFLUX_WAYLAND=true` aktivieren (`labwc`-Autostart und Menü sind enthalten).
 - **`START_DOCKER=false`:** Deaktiviert den optionalen DinD-Daemon aus dem Baseimage, während die `docker`-CLI für ein optional gemountetes `/var/run/docker.sock` bereitsteht.
 
@@ -58,7 +58,8 @@ Alle folgenden Variablen werden über `/etc/profile.d/dev-env.sh` sowohl in Term
 Zusätzlich liegen dort:
 - `/config/antigravity-data` – IDE-Einstellungen, Workspace-State, Anmeldedaten
 - `/config/antigravity-extensions` – Installierte Extensions
-- `/config/.antigravity/argv.json` – Enthält `"password-store": "basic"` und `"disable-chromium-sandbox": true` (Pfad dynamisch aus `product.json` → `dataFolderName`)
+- `/config/.antigravity-ide/argv.json` – Enthält `"password-store": "basic"` und `"disable-chromium-sandbox": true` (Pfad dynamisch aus `/opt/antigravity-ide/resources/app/product.json` → `dataFolderName`)
+- `/config/antigravity-data/.migrated-v2` – Einmaliger Migrationsmarker für die Bereinigung alter v1.x-Caches
 - `/config/.local/state/antigravity/launch.log` – Start- und Diagnose-Log von `wrapped-antigravity`
 - `/config/apt-packages.txt` – Optional: eigene Liste persistenter APT-Pakete (ein Paket pro Zeile, `#` für Kommentare)
 
@@ -190,7 +191,7 @@ Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/d
 ## GPU-Passthrough (`/dev/dri` & NVIDIA)
 
 - **Intel / AMD iGPU (Unraid):** Über **Add another Path, Port, Variable, Label or Device** → **Config Type: `Device`** → `/dev/dri` hinzufügen (oder `--device=/dev/dri` in **Extra Parameters** eintragen) und optional `DRINODE=/dev/dri/renderD128` für Selkies-Hardware-Encoding setzen. *(Hinweis: Ein leeres `Type="Device"`-Feld im XML führt bei Unraid `dockerMan` zu `--device=''` und ist deshalb bewusst nicht vorab im Template enthalten.)*
-- **IDE GPU-Modus (`IDE_GPU`):** Standardmäßig `off` (stabiles Software-Rendering via `--disable-gpu`, SwiftShader-Fallback), unabhängig von `DRINODE`. Setze `IDE_GPU=auto`, um Hardware-Rendering zu nutzen, sobald `/dev/dri/renderD*` oder `/dev/dri/card*` für `abc` les- und schreibbar ist, oder `IDE_GPU=on` (mit automatischem Fallback, falls `/dev/dri` nicht erreichbar ist).
+- **IDE GPU-Modus (`IDE_GPU`):** Standardmäßig `auto` (Hardware-Rendering nur wenn `/dev/dri/render*` für `abc` les- und schreibbar ist; sonst automatisch `--disable-gpu` / SwiftShader), unabhängig von `DRINODE`. Setze `IDE_GPU=off`, um Software-Rendering immer zu erzwingen, oder `IDE_GPU=on` (mit automatischem Fallback, falls `/dev/dri/render*` nicht erreichbar ist).
 - Legacy-Override: Mit `DISABLE_GPU=true` lässt sich Software-Rendering unabhängig von `IDE_GPU` erzwingen.
 - **NVIDIA GPU:** Siehe auskommentierten Block `deploy.resources.reservations.devices` in [docker-compose.yml](../docker-compose.yml) (`nvidia-container-toolkit` erforderlich).
 
@@ -220,7 +221,7 @@ Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/d
 
 ### OAuth-Login öffnet keinen Browser oder Keyring hängt
 - Alle Aufrufe von `/usr/bin/google-chrome-stable` werden automatisch über einen Wrapper mit `--no-sandbox --password-store=basic` ausgeführt.
-- Prüfe, ob `/config/.antigravity/argv.json` den Eintrag `"password-store": "basic"` enthält.
+- Prüfe, ob `/config/.antigravity-ide/argv.json` den Eintrag `"password-store": "basic"` enthält.
 
 ### Unraid FUSE (`shfs`) & Host-`inotify`-Limits
 - Liegt `/config` auf Unraid FUSE (`/mnt/user/...` über `fuse.shfs`), kann SQLite- (`state.vscdb`) und LevelDB-Locking beim Projektwechsel hängen. Nutze ein **Exclusive Share** (Cache-only `appdata`) oder mounte direkt einen Pool-Pfad (z. B. `/mnt/cache/appdata/antigravity`, sofern ein Pool namens `cache` existiert). `init-antigravity-setup` gibt beim Start eine Warnung aus, wenn FUSE erkannt wird.
@@ -230,10 +231,19 @@ Das Image enthält die `docker`-CLI (mit `START_DOCKER=false`). Wenn `/var/run/d
   ```
 
 ### IDE neu starten, eingefrorener Ordner-Dialog, Lockfiles & Logs
-- Standardmäßig setzt `/config/antigravity-data/User/settings.json` `"files.simpleDialog.enable": true` (ersetzt den nativen GTK-/Portal-Datei- und Ordnerdialog), `"window.dialogStyle": "custom"` (eigene Meldungsfenster innerhalb der IDE wie *Änderungen speichern?*), `"window.openFoldersInNewWindow": "off"` (Projektwechsel im selben Fenster) sowie erweiterte `files.watcherExclude`-Regeln. Bestehende JSON-/JSONC-Dateien werden beim Start schlüsselweise gemergt, ohne eigene Einstellungen zu überschreiben.
+- Standardmäßig setzt `/config/antigravity-data/User/settings.json` `"update.mode": "none"` (Updates über Docker-/GHCR-Image-Rebuilds), `"files.simpleDialog.enable": true` (ersetzt den nativen GTK-/Portal-Datei- und Ordnerdialog), `"files.dialog.defaultPath": "/workspace"`, `"window.dialogStyle": "custom"` (eigene Meldungsfenster innerhalb der IDE wie *Änderungen speichern?*), `"window.openFoldersInNewWindow": "off"` (Projektwechsel im selben Fenster) sowie erweiterte `files.watcherExclude`-Regeln. Bestehende JSON-/JSONC-Dateien werden beim Start schlüsselweise gemergt, ohne eigene Einstellungen zu überschreiben.
+- Beim Autostart wird `/workspace` nur beim allerersten Start (ohne vorhandene `storage.json`) übergeben, damit Antigravity IDE 2.x das zuletzt geöffnete Projekt sauber wiederherstellt und keine doppelten Fenster öffnet.
 - `wrapped-antigravity` härtet zusätzlich GTK/D-Bus (`NO_AT_BRIDGE=1`, `GTK_A11Y=none`, `GTK_USE_PORTAL=0`, sowie `DBUS_SESSION_BUS_ADDRESS=disabled:` ohne erreichbaren Session-Bus), und Openbox platziert Dialogfenster zentriert im Vordergrund (`layer=above`, `focusNew=yes`). Im Rechtsklick-Menü steht außerdem eine **Fensterliste** bereit, um verdeckte Dialoge oder Fenster jederzeit nach vorn zu holen.
-- Sämtliche Startwege (`.desktop`-Dateien inkl. OAuth-URL-Callbacks sowie der Shim `/usr/local/bin/antigravity`) laufen über `/usr/bin/wrapped-antigravity`, sodass immer dasselbe Profil und derselbe IPC-Socket genutzt werden.
-- **Rechtsklick auf den Desktop → „Antigravity neu starten“** sendet zuerst `SIGTERM` an den Main-Prozess (bis zu 20 s Zeit zum sauberen Schließen von `state.vscdb`), bereinigt verbleibende Prozesse sowie `SingletonLock`/`SingletonCookie`/`SingletonSocket` und startet die IDE neu.
+- Sämtliche Startwege (eigene `.desktop`-Dateien unter `/usr/share/applications/` inkl. OAuth-URL-Handler für `antigravity-ide://` und `antigravity://` sowie Shims unter `/usr/local/bin/antigravity` und `/usr/local/bin/antigravity-ide`) laufen über `/usr/bin/wrapped-antigravity`, sodass immer dasselbe Profil und derselbe IPC-Socket genutzt werden.
+- Die Bereinigung verwaister `SingletonLock`/`SingletonCookie`/`SingletonSocket`-Dateien erfolgt ausschließlich einmalig beim Container-Boot (`init-antigravity-setup`) sowie nach explizitem `--restart` / `--reset-workspace`, niemals bei regulären Folgeaufrufen.
+- **Automatische Updates (`AUTO_UPDATE_IDE=true`):** Bei jedem Container-Start ruft `init-antigravity-update` `/usr/local/bin/antigravity-update` auf, prüft `https://antigravity.google/download/` und tauscht `/opt/antigravity-ide` bei einer neueren Linux-x64-IDE-2.x-Version atomar aus (leert nur `CachedData` und `Code Cache`; Settings, Extensions, Login und `/config/.local` bleiben unberührt). Bei Offline-/Download-Fehler startet die installierte Version normal weiter. Mit `AUTO_UPDATE_IDE=false` deaktivierbar.
+- **Manuelle Prüfung / Update im laufenden Container:**
+  ```bash
+  docker exec antigravity-ide /usr/local/bin/antigravity-update --check-only
+  docker exec antigravity-ide /usr/local/bin/antigravity-update --restart
+  ```
+- **Eigene Versions-Pins:** Beim lokalen Build lassen sich `--build-arg ANTIGRAVITY_VERSION=<ver>-<build-id>` oder `ANTIGRAVITY_DOWNLOAD_URL=<url>` übergeben (in GitHub Actions per `workflow_dispatch`-Inputs).
+- **Rechtsklick auf den Desktop → „Antigravity neu starten“** sendet zuerst `SIGTERM` an den Main-Prozess (bis zu 20 s Zeit zum sauberen Schließen von `state.vscdb`), bereinigt verbleibende Prozesse sowie Lockfiles und startet die IDE neu.
 - **Rechtsklick auf den Desktop → „Antigravity zurücksetzen (Workspace)“** (oder per Unraid-Konsole) setzt nur den zuletzt geöffneten Workspace-/Session-State zurück – Login, Extensions, `settings.json` und `mise`/`uv`-Runtimes bleiben vollständig erhalten:
   ```bash
   docker exec -d -u abc -e DISPLAY=:1 antigravity-ide /usr/bin/ide-reset-workspace
@@ -254,5 +264,5 @@ Wenn du dieses Repository unter deinem eigenen GitHub-Account forkst:
    - [docker-compose.yml](../docker-compose.yml) (`image:`)
    - Download-URLs in [UNRAID_QUICK_SETUP.md](UNRAID_QUICK_SETUP.md) / [UNRAID_QUICK_SETUP.de.md](UNRAID_QUICK_SETUP.de.md)
 2. Auf GitHub unter **Settings → Actions → General → Workflow permissions** → **Read and write permissions** aktivieren.
-3. Push auf `main` – [build-and-push.yml](../.github/workflows/build-and-push.yml) prüft Skripte/Konfigurationen und veröffentlicht das Image auf GHCR (zusätzlich wöchentlich montags 04:00 UTC).
+3. Push auf `main` – [build-and-push.yml](../.github/workflows/build-and-push.yml) prüft Skripte/Konfigurationen und veröffentlicht das Image auf GHCR. Geplante Läufe prüfen täglich um 04:00 UTC auf neue Antigravity-IDE-2.x-Versionen und bauen bei Bedarf automatisch neu (montags zusätzlich Baseimage-Rebuild).
 4. Das fertige Package unter **Package settings** auf **Public** stellen.

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Antigravity IDE - URL Handler
+Comment=URL Handler for Antigravity IDE OAuth and deep links
+GenericName=Text Editor
+Exec=/usr/bin/wrapped-antigravity --open-url %U
+Icon=/usr/share/pixmaps/antigravity-ide.png
+Type=Application
+NoDisplay=true
+StartupNotify=true
+Categories=Utility;TextEditor;Development;IDE;
+MimeType=x-scheme-handler/antigravity-ide;x-scheme-handler/antigravity;
+Keywords=antigravity;ide;

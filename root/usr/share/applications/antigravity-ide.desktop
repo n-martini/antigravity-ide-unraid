@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Antigravity IDE
+Comment=AI-first Integrated Development Environment
+GenericName=Text Editor
+Exec=/usr/bin/wrapped-antigravity %F
+Icon=/usr/share/pixmaps/antigravity-ide.png
+Type=Application
+StartupNotify=false
+StartupWMClass=antigravity-ide
+Categories=Utility;TextEditor;Development;IDE;
+MimeType=text/plain;inode/directory;
+Keywords=antigravity;ide;vscode;
