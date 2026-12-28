@@ -1,10 +1,24 @@
 {
   "window.dialogStyle": "custom",
+  "files.simpleDialog.enable": true,
+  "window.openFoldersInNewWindow": "off",
+  "window.openFilesInNewWindow": "off",
+  "window.restoreWindows": "one",
+  "window.titleBarStyle": "custom",
+  "search.followSymlinks": false,
+  "git.autoRepositoryDetection": "openEditors",
   "files.watcherExclude": {
     "**/.git/objects/**": true,
     "**/.git/subtree-cache/**": true,
     "**/node_modules/**": true,
     "**/.venv/**": true,
+    "**/venv/**": true,
+    "**/__pycache__/**": true,
+    "**/.mypy_cache/**": true,
+    "**/.pytest_cache/**": true,
+    "**/dist/**": true,
+    "**/build/**": true,
+    "**/target/**": true,
     "/config/.cache/**": true,
     "/config/.local/share/mise/**": true
   }

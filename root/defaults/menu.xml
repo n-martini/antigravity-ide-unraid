@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
+  <!-- antigravity-menu-v2 -->
   <menu id="root-menu" label="MENU">
     <item label="Antigravity öffnen" icon="/usr/share/selkies/www/icon.png">
       <action name="Execute">
@@ -26,6 +27,8 @@
         <command>/usr/bin/wrapped-chrome</command>
       </action>
     </item>
+    <separator />
+    <menu id="client-list-combined-menu" />
     <separator />
     <item label="Openbox neu laden">
       <action name="Reconfigure" />

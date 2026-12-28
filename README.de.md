@@ -14,7 +14,7 @@ Das Image basiert auf `lscr.io/linuxserver/chrome:latest` (`--platform=linux/amd
 - **Optimiert für Unraid:** `PUID=99`, `PGID=100`, `--shm-size=2g`, kein rekursives `chown` über `/workspace`.
 - **Persistente Runtimes (`mise` & `uv`):** Alle Sprachen, Virtual Environments, Extensions, Browserdaten und Caches liegen unter `/config` und überleben Container-Updates.
 - **Deklaratives Setup:** Sprachen per `DEV_RUNTIMES="python@3.12,node@lts"`, zusätzliche Systempakete per `EXTRA_APT_PACKAGES` oder `/config/apt-packages.txt`.
-- **Stabile Docker-Wrapper:** `--no-sandbox` + `"password-store": "basic"` für zuverlässige OAuth-Logins über Chrome, Lockfile-Bereinigung, automatische `/dev/dri`-Erkennung und `/dev/shm`-Schutz.
+- **Stabile Docker-Wrapper:** `--no-sandbox` + `"password-store": "basic"` für zuverlässige OAuth-Logins über Chrome, einheitlicher Startweg über den Wrapper, `files.simpleDialog.enable` + GTK-/D-Bus-Härtung gegen Ordnerdialog-Freezes, stabiles `IDE_GPU=off`-Standard-Rendering, sauberer Neustart, Lockfile-Bereinigung und `/dev/shm`-Schutz.
 - **Lokalisierung:** Unterstützt `TZ` (Default `Europe/Berlin`) und `KEYBOARD_LAYOUT` (z. B. `de`, `de:nodeadkeys`).
 - **Automatische Updates:** Wöchentliche GitHub-Actions-Builds auf `ghcr.io/n-martini/antigravity-ide-unraid:latest`.
 

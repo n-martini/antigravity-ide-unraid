@@ -61,6 +61,7 @@ jobs:
             root/etc/profile.d/dev-env.sh
             root/defaults/autostart
             root/defaults/autostart_wayland
+            root/usr/local/bin/antigravity
             root/usr/bin/google-chrome-stable
             root/usr/bin/wrapped-chrome
             root/usr/bin/wrapped-antigravity
@@ -82,7 +83,8 @@ jobs:
         run: |
           xmllint --noout unraid/antigravity.xml root/defaults/menu.xml root/defaults/menu_wayland.xml
           jq empty root/defaults/antigravity/argv.json root/defaults/antigravity/settings.json
-          echo "OK: All XML and JSON files are valid."
+          python3 -m py_compile root/usr/local/lib/antigravity/config-helper.py
+          echo "OK: All XML, JSON, and Python files are valid."
 
   build-and-push:
     name: Build & Push to GHCR

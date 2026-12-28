@@ -1,4 +1,5 @@
 {
   "enable-crash-reporter": false,
-  "password-store": "basic"
+  "password-store": "basic",
+  "disable-chromium-sandbox": true
 }

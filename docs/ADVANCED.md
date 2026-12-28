@@ -45,6 +45,7 @@ All paths below are exported via `/etc/profile.d/dev-env.sh` to both interactive
 | `MISE_DATA_DIR` | `/config/.local/share/mise` | Installed runtimes & shims (`shims/` is prepended to `PATH`) |
 | `MISE_CONFIG_DIR` | `/config/.config/mise` | Global `mise` configuration (`config.toml`) |
 | `MISE_CACHE_DIR` | `/config/.cache/mise` | Download cache for `mise` |
+| `MISE_NOT_FOUND_AUTO_INSTALL` | `false` (default) | Prevents background runtime installs when opening projects with `.tool-versions` / `.python-version` |
 | `UV_CACHE_DIR` | `/config/.cache/uv` | Package cache for `uv` |
 | `UV_PYTHON_INSTALL_DIR` | `/config/.local/share/uv/python` | Python interpreters managed by `uv` |
 | `UV_TOOL_DIR` | `/config/.local/share/uv/tools` | CLI tools installed via `uv tool install` |
@@ -57,7 +58,7 @@ All paths below are exported via `/etc/profile.d/dev-env.sh` to both interactive
 Additional persistent files under `/config`:
 - `/config/antigravity-data` — IDE settings, workspace state, credentials
 - `/config/antigravity-extensions` — Installed IDE extensions
-- `/config/.antigravity/argv.json` — Contains `"password-store": "basic"` to avoid hanging keyring dialogs
+- `/config/.antigravity/argv.json` — Contains `"password-store": "basic"` and `"disable-chromium-sandbox": true` (path resolved dynamically from `product.json` `dataFolderName`)
 - `/config/.local/state/antigravity/launch.log` — Startup and diagnostics log for `wrapped-antigravity`
 - `/config/apt-packages.txt` — Optional persistent APT package list (one package per line, `#` for comments)
 
@@ -188,9 +189,9 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
 
 ## GPU Passthrough (`/dev/dri` & NVIDIA)
 
-- **Intel / AMD iGPU (Unraid):** Click **Add another Path, Port, Variable, Label or Device** → select **Config Type: `Device`** → enter `/dev/dri` (or add `--device=/dev/dri` to **Extra Parameters**), and optionally set `DRINODE=/dev/dri/renderD128`. *(Note: an empty `Type="Device"` field in Unraid templates causes `dockerMan` to pass `--device=''`, which is why it is not pre-populated in the XML.)*
-- `wrapped-antigravity` only enables hardware rendering when a `/dev/dri/renderD*` or `/dev/dri/card*` device is readable and writable by user `abc`. Otherwise it automatically falls back to `--disable-gpu` (SwiftShader software rendering).
-- To force software rendering even with a GPU attached, set `DISABLE_GPU=true`.
+- **Intel / AMD iGPU (Unraid):** Click **Add another Path, Port, Variable, Label or Device** → select **Config Type: `Device`** → enter `/dev/dri` (or add `--device=/dev/dri` to **Extra Parameters**), and optionally set `DRINODE=/dev/dri/renderD128` for Selkies hardware video encoding. *(Note: an empty `Type="Device"` field in Unraid templates causes `dockerMan` to pass `--device=''`, which is why it is not pre-populated in the XML.)*
+- **IDE GPU mode (`IDE_GPU`):** Defaults to `off` (stable software rendering via `--disable-gpu`, SwiftShader fallback) independently of `DRINODE`. Set `IDE_GPU=auto` to enable hardware rendering when `/dev/dri/renderD*` or `/dev/dri/card*` is readable and writable by user `abc`, or `IDE_GPU=on` to request it explicitly (with automatic fallback if `/dev/dri` is inaccessible).
+- Legacy override: `DISABLE_GPU=true` always forces `--disable-gpu` regardless of `IDE_GPU`.
 - **NVIDIA GPUs:** See the commented `deploy.resources.reservations.devices` block in [docker-compose.yml](../docker-compose.yml) (requires `nvidia-container-toolkit`).
 
 ---
@@ -221,9 +222,18 @@ The container includes `docker-cli` (with `START_DOCKER=false`). If you mount `/
 - All calls to `/usr/bin/google-chrome-stable` are wrapped with `--no-sandbox --password-store=basic`.
 - Verify `/config/.antigravity/argv.json` contains `"password-store": "basic"`.
 
+### Unraid FUSE (`shfs`) & Host `inotify` Limits
+- If `/config` resides on Unraid FUSE (`/mnt/user/...` backed by `fuse.shfs`), SQLite (`state.vscdb`) and LevelDB locking can stall when switching projects. Use an **Exclusive Share** (Cache-only `appdata`) or mount a direct pool path (e.g. `/mnt/cache/appdata/antigravity` if a pool named `cache` exists). `init-antigravity-setup` logs a warning on startup when FUSE is detected.
+- On Unraid, `inotify` limits are shared across all containers running as UID `99` (`nobody`). If startup logs warn about low limits, raise them on the Unraid host (e.g. via the *Tips & Tweaks* plugin or `/boot/config/go`):
+  ```bash
+  sysctl -w fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=1024
+  ```
+
 ### Restarting the IDE, Frozen Folder Dialog, Lockfiles & Logs
-- By default, `"window.dialogStyle": "custom"` is configured in `/config/antigravity-data/User/settings.json` to prevent native GTK folder-dialog freezes inside containers.
-- **Right-click on desktop → "Antigravity neu starten"** cleanly stops all Antigravity/Electron processes, clears `SingletonLock` / `SingletonCookie` / `SingletonSocket`, and relaunches the IDE.
+- By default, `/config/antigravity-data/User/settings.json` sets `"files.simpleDialog.enable": true` (replaces the native GTK/portal file and folder picker), `"window.dialogStyle": "custom"` (custom in-IDE message dialogs such as *Save Changes?*), `"window.openFoldersInNewWindow": "off"` (switches projects inside the same window), and extended `files.watcherExclude` rules. Existing JSON/JSONC `settings.json` files are merged safely per key on startup without overwriting your custom values.
+- `wrapped-antigravity` also hardens GTK/D-Bus (`NO_AT_BRIDGE=1`, `GTK_A11Y=none`, `GTK_USE_PORTAL=0`, and `DBUS_SESSION_BUS_ADDRESS=disabled:` when no reachable session bus exists), and Openbox places dialog windows centered on top (`layer=above`, `focusNew=yes`). A **window list submenu** is included in the right-click desktop menu so hidden dialogs or windows can always be brought forward.
+- All Antigravity entry points (`.desktop` files including OAuth URL callbacks, and `/usr/local/bin/antigravity` shim) route through `/usr/bin/wrapped-antigravity` so a single profile and IPC socket are always used.
+- **Right-click on desktop → "Antigravity neu starten"** sends `SIGTERM` to the main process first (allowing up to 20s to close SQLite `state.vscdb` cleanly), cleans up remaining processes and `SingletonLock` / `SingletonCookie` / `SingletonSocket`, and relaunches the IDE.
 - **Right-click on desktop → "Antigravity zurücksetzen (Workspace)"** (or run from Unraid/host terminal) resets only the last opened workspace/session state while keeping login, extensions, `settings.json`, and `mise`/`uv` runtimes intact:
   ```bash
   docker exec -d -u abc -e DISPLAY=:1 antigravity-ide /usr/bin/ide-reset-workspace

@@ -12,6 +12,9 @@
   <Overview>Self-hosted Antigravity IDE im Browser via Selkies WebRTC (Openbox), speziell optimiert für Unraid.&#xD;
 Alle Konfigurationen, IDE-Extensions, Caches und über mise/uv installierten Entwickler-Runtimes (Python, Node.js, Go, Rust etc.) bleiben persistent unter /config erhalten und überleben Container-Updates vollständig.&#xD;
 &#xD;
+Performance-Hinweis (Unraid FUSE / shfs):&#xD;
+Für /config wird ein Unraid Exclusive Share (Cache-only appdata) oder ein direkter Pool-Pfad (z. B. /mnt/&lt;pool&gt;/appdata/antigravity) empfohlen, um SQLite-/LevelDB-Hänger auf FUSE zu vermeiden.&#xD;
+&#xD;
 Zugriff:&#xD;
 - Port 3001 (HTTPS, Self-Signed): Direkter LAN-Zugriff inkl. Browser-Clipboard-API&#xD;
 - Port 3000 (HTTP): Ideal als Upstream hinter Reverse Proxies (NPM, SWAG, Traefik, Caddy)&#xD;
@@ -35,8 +38,8 @@ Bei Bedarf über "Add another Path, Port, Variable, Label or Device" → Config 
   <Config Name="WebUI Port (HTTP / Reverse Proxy)" Target="3000" Default="3000" Mode="tcp" Description="Unverschlüsselter HTTP-Port – ideal als Upstream für Reverse Proxies (Nginx Proxy Manager, SWAG, Traefik, Caddy)." Type="Port" Display="always" Required="false" Mask="false">3000</Config>
 
   <!-- Persistente Pfade -->
-  <Config Name="Appdata (/config)" Target="/config" Default="/mnt/user/appdata/antigravity" Mode="rw" Description="Persistentes Profilverzeichnis für Antigravity IDE, Extensions, Browserdaten, SSH-Keys, mise/uv-Runtimes und Paket-Caches." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/antigravity</Config>
-  <Config Name="Workspace (/workspace)" Target="/workspace" Default="/mnt/user/projects" Mode="rw" Description="Projektverzeichnis, das beim Start automatisch in Antigravity IDE geöffnet wird (kein rekursives chown beim Start)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/projects</Config>
+  <Config Name="Appdata (/config)" Target="/config" Default="/mnt/user/appdata/antigravity" Mode="rw" Description="Persistentes Profilverzeichnis für Antigravity IDE, Extensions, Browserdaten, SSH-Keys, mise/uv-Runtimes und Paket-Caches. Empfohlen: Exclusive Share (Cache-only appdata) oder direkter Pool-Pfad (z. B. /mnt/cache/appdata/antigravity, nur falls ein Pool namens 'cache' existiert), um SQLite-/LevelDB-Hänger über Unraid FUSE (shfs) zu vermeiden." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/antigravity</Config>
+  <Config Name="Workspace (/workspace)" Target="/workspace" Default="/mnt/user/projects" Mode="rw" Description="Projektverzeichnis, das beim Start automatisch in Antigravity IDE geöffnet wird (kein rekursives chown beim Start). Für große/aktive Projekte empfiehlt sich ein Exclusive Share oder Cache-Pool-Pfad für bessere Watcher- und I/O-Performance." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/projects</Config>
 
   <!-- Authentifizierung -->
   <Config Name="WebUI Benutzername (CUSTOM_USER)" Target="CUSTOM_USER" Default="" Mode="" Description="Optionaler Benutzername für integrierte HTTP-Basic-Auth (nur aktiv, wenn auch PASSWORD gesetzt ist). Leer lassen, wenn Authentifizierung über Authelia/Authentik/Reverse Proxy erfolgt." Type="Variable" Display="always" Required="false" Mask="false"/>
@@ -57,7 +60,9 @@ Bei Bedarf über "Add another Path, Port, Variable, Label or Device" → Config 
 
   <!-- Erweiterte Einstellungen -->
   <Config Name="Workspace-Pfad im Container (WORKSPACE_DIR)" Target="WORKSPACE_DIR" Default="/workspace" Mode="" Description="Verzeichnis im Container, das Antigravity IDE automatisch beim Start öffnet." Type="Variable" Display="advanced" Required="false" Mask="false">/workspace</Config>
-  <Config Name="GPU Render-Node (DRINODE)" Target="DRINODE" Default="" Mode="" Description="Optional: Pfad zum DRI-Render-Device für Hardware-Encoding/Rendering (z. B. /dev/dri/renderD128). Nur setzen, wenn /dev/dri zusätzlich als Device ('Add another ... → Device → /dev/dri') oder per Extra Parameters (--device=/dev/dri) durchgereicht wurde." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="GPU Render-Node (DRINODE)" Target="DRINODE" Default="" Mode="" Description="Optional: Pfad zum DRI-Render-Device für Selkies-Hardware-Encoding (z. B. /dev/dri/renderD128). Arbeitet unabhängig von IDE_GPU. Nur setzen, wenn /dev/dri zusätzlich als Device ('Add another ... → Device → /dev/dri') oder per Extra Parameters (--device=/dev/dri) durchgereicht wurde." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="IDE GPU-Modus (IDE_GPU)" Target="IDE_GPU" Default="off" Mode="" Description="GPU-Rendering innerhalb der Antigravity IDE: 'off' (Standard, stabiles Software-Rendering), 'auto' (nur wenn /dev/dri erreichbar) oder 'on' (Hardware-Rendering erzwingen mit Fallback). Unabhängig von DRINODE für Selkies-Encoding." Type="Variable" Display="advanced" Required="false" Mask="false">off</Config>
   <Config Name="Wayland-Modus (PIXELFLUX_WAYLAND)" Target="PIXELFLUX_WAYLAND" Default="false" Mode="" Description="Standardmäßig 'false' (Openbox + X11 für volle Kompatibilität mit Menüs, setxkbmap &amp; Electron). Nur bei Bedarf auf 'true' setzen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
-  <Config Name="GPU Deaktivieren (DISABLE_GPU)" Target="DISABLE_GPU" Default="false" Mode="" Description="Auf 'true' setzen, um Software-Rendering (--disable-gpu) auch bei vorhandenem /dev/dri zu erzwingen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="GPU Deaktivieren (DISABLE_GPU)" Target="DISABLE_GPU" Default="false" Mode="" Description="Legacy-Override: Auf 'true' setzen, um Software-Rendering (--disable-gpu) unabhängig von IDE_GPU zu erzwingen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="mise Auto-Install deaktivieren (MISE_NOT_FOUND_AUTO_INSTALL)" Target="MISE_NOT_FOUND_AUTO_INSTALL" Default="false" Mode="" Description="Standard 'false' verhindert, dass mise beim Öffnen eines Projekts mit .tool-versions/.python-version fehlende Runtimes ungefragt im Hintergrund installiert und die IDE blockiert." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
 </Container>

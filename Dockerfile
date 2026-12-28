@@ -22,6 +22,11 @@ ENV TITLE="Antigravity IDE" \
     START_DOCKER="false" \
     WORKSPACE_DIR="/workspace" \
     DEV_RUNTIMES="python@3.12,node@lts" \
+    MISE_NOT_FOUND_AUTO_INSTALL="false" \
+    IDE_GPU="off" \
+    NO_AT_BRIDGE="1" \
+    GTK_A11Y="none" \
+    GTK_USE_PORTAL="0" \
     EXTRA_APT_PACKAGES="" \
     KEYBOARD_LAYOUT="" \
     MISE_DATA_DIR="/config/.local/share/mise" \
@@ -60,6 +65,7 @@ RUN set -euo pipefail \
         nano \
         openssh-client \
         pkg-config \
+        python3 \
         ripgrep \
         sqlite3 \
         tmux \
@@ -112,13 +118,18 @@ RUN set -euo pipefail \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
 
-# ── 2. Original-Chrome-Binary für Wrapper sichern ─────────────────────────────
+# ── 2. Original-Chrome-Binary für Wrapper sichern & .desktop-Dateien umleiten ─
 # Der Wrapper in root/usr/bin/google-chrome-stable übernimmt danach alle Aufrufe
 # (inkl. xdg-open bei OAuth-Flows) und erzwingt --no-sandbox.
+# Antigravity .desktop-Dateien (inkl. URL-Handler für OAuth-Callbacks) auf wrapped-antigravity umleiten.
 RUN set -euo pipefail \
     && if [ -f /usr/bin/google-chrome-stable ] && [ ! -f /usr/bin/google-chrome-stable.real ]; then \
          mv /usr/bin/google-chrome-stable /usr/bin/google-chrome-stable.real; \
-       fi
+       fi \
+    && for desktop in /usr/share/applications/antigravity*.desktop; do \
+         [ -f "${desktop}" ] || continue; \
+         sed -i -E 's#^Exec=(/usr/share/antigravity/antigravity|/usr/bin/antigravity)([[:space:]]|$)#Exec=/usr/bin/wrapped-antigravity\2#' "${desktop}"; \
+       done
 
 # ── 3. dev-env.sh auch in interaktiven Non-Login-Bash-Shells laden ────────────
 RUN set -euo pipefail \
@@ -132,6 +143,8 @@ COPY root/ /
 # ── 5. Ausführbare Rechte setzen & /workspace anlegen ─────────────────────────
 RUN set -euo pipefail \
     && chmod 0755 \
+        /usr/local/bin/antigravity \
+        /usr/local/lib/antigravity/config-helper.py \
         /usr/bin/google-chrome-stable \
         /usr/bin/wrapped-chrome \
         /usr/bin/wrapped-antigravity \

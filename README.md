@@ -14,7 +14,7 @@ Built on `lscr.io/linuxserver/chrome:latest` (`--platform=linux/amd64`) and insp
 - **Unraid-ready defaults:** `PUID=99`, `PGID=100`, `--shm-size=2g`, no recursive `chown` over `/workspace`.
 - **Persistent runtimes (`mise` & `uv`):** All SDKs, virtual environments, extensions, browser data, and caches live under `/config` and survive container updates.
 - **Declarative setup:** Install languages via `DEV_RUNTIMES="python@3.12,node@lts"` and extra packages via `EXTRA_APT_PACKAGES` or `/config/apt-packages.txt`.
-- **Stable Docker wrappers:** `--no-sandbox` + `"password-store": "basic"` for reliable OAuth logins via Chrome, lockfile cleanup, automatic `/dev/dri` detection, and `/dev/shm` safeguard.
+- **Stable Docker wrappers:** `--no-sandbox` + `"password-store": "basic"` for reliable OAuth logins via Chrome, single-entrypoint wrapper routing, `files.simpleDialog.enable` + GTK/D-Bus hardening against folder-dialog freezes, safe `IDE_GPU=off` default, graceful restart, lockfile cleanup, and `/dev/shm` safeguard.
 - **Localization:** Supports `TZ` (default `Europe/Berlin`) and `KEYBOARD_LAYOUT` (e.g. `de`, `de:nodeadkeys`).
 - **Automatic updates:** Weekly GitHub Actions builds published to `ghcr.io/n-martini/antigravity-ide-unraid:latest`.
 

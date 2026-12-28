@@ -7,6 +7,18 @@ if [ -r /etc/profile.d/dev-env.sh ]; then
   source /etc/profile.d/dev-env.sh
 fi
 
+# GTK-/AT-SPI-/Portal-/D-Bus-Härtung gegen hängende Datei-Dialoge und 25s-Timeouts
+export NO_AT_BRIDGE=1
+export GTK_A11Y=none
+export GTK_USE_PORTAL=0
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ "${DBUS_SESSION_BUS_ADDRESS}" = "disabled:" ]; then
+  export DBUS_SESSION_BUS_ADDRESS="disabled:"
+elif command -v dbus-send >/dev/null 2>&1; then
+  if ! timeout 2 dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.GetId >/dev/null 2>&1; then
+    export DBUS_SESSION_BUS_ADDRESS="disabled:"
+  fi
+fi
+
 BIN="/usr/bin/antigravity"
 DATA_DIR="/config/antigravity-data"
 EXTENSIONS_DIR="/config/antigravity-extensions"
@@ -21,22 +33,61 @@ log() {
   printf '[%s] [wrapped-antigravity] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"${LOG_FILE}"
 }
 
-is_running() {
+get_main_pids() {
+  local pid cmdline
+  while IFS= read -r pid; do
+    [ -z "${pid}" ] && continue
+    [ -r "/proc/${pid}/cmdline" ] || continue
+    cmdline="$(tr '\0' ' ' <"/proc/${pid}/cmdline" 2>/dev/null || true)"
+    case "${cmdline}" in
+      *"/usr/share/antigravity/antigravity"*)
+        case "${cmdline}" in
+          *"--type="*) ;;
+          *) printf '%s\n' "${pid}" ;;
+        esac
+        ;;
+    esac
+  done < <(pgrep -f '/usr/share/antigravity/antigravity' 2>/dev/null || true)
+}
+
+is_main_running() {
+  [ -n "$(get_main_pids)" ]
+}
+
+is_any_running() {
   pgrep -f '/usr/share/antigravity/' >/dev/null 2>&1
 }
 
 stop_antigravity() {
-  if ! is_running; then
+  if ! is_main_running && ! is_any_running; then
     return 0
   fi
-  pkill -TERM -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
-  for _ in 1 2 3 4 5; do
-    if ! is_running; then
-      return 0
+
+  local main_pid
+  while IFS= read -r main_pid; do
+    [ -n "${main_pid}" ] && kill -TERM "${main_pid}" >/dev/null 2>&1 || true
+  done < <(get_main_pids)
+
+  # Main-Prozess bis zu 20s Zeit geben, um SQLite (state.vscdb) sauber zu schließen
+  local i
+  for i in $(seq 1 20); do
+    if ! is_main_running; then
+      break
     fi
     sleep 1
   done
-  if is_running; then
+
+  if is_any_running; then
+    pkill -TERM -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5; do
+      if ! is_any_running; then
+        return 0
+      fi
+      sleep 1
+    done
+  fi
+
+  if is_any_running; then
     log "Erzwinge Beendigung verbliebener Prozesse (SIGKILL)..."
     pkill -KILL -f '/usr/share/antigravity/' >/dev/null 2>&1 || true
     sleep 1
@@ -79,13 +130,13 @@ elif [ "${1:-}" = "--restart" ]; then
 fi
 
 # Verwaiste Singleton-Lockfiles bereinigen, wenn keine Instanz läuft
-if ! is_running; then
+if ! is_main_running && ! is_any_running; then
   cleanup_locks
 fi
 
 EXTRA_FLAGS=()
 
-# GPU-Erkennung: Hardware-Rendering nur aktivieren, wenn /dev/dri nutzbar ist
+# GPU-Erkennung: IDE_GPU (off | auto | on, Default: off) und Legacy-Flag DISABLE_GPU=true
 has_accessible_gpu() {
   if [ "${DISABLE_GPU:-false}" = "true" ]; then
     return 1
@@ -99,12 +150,39 @@ has_accessible_gpu() {
   return 1
 }
 
-if has_accessible_gpu; then
-  GPU_MODE="hardware (/dev/dri)"
-else
-  # Bewusst ohne --disable-software-rasterizer, damit SwiftShader als Fallback funktioniert
+IDE_GPU_MODE="$(printf '%s' "${IDE_GPU:-off}" | tr '[:upper:]' '[:lower:]')"
+if [ "${DISABLE_GPU:-false}" = "true" ]; then
   EXTRA_FLAGS+=(--disable-gpu)
-  GPU_MODE="software (--disable-gpu)"
+  GPU_MODE="software (--disable-gpu, DISABLE_GPU=true)"
+else
+  case "${IDE_GPU_MODE}" in
+    off|false|0)
+      EXTRA_FLAGS+=(--disable-gpu)
+      GPU_MODE="software (--disable-gpu, IDE_GPU=off)"
+      ;;
+    on|true|1)
+      if has_accessible_gpu; then
+        GPU_MODE="hardware (/dev/dri, IDE_GPU=on)"
+      else
+        EXTRA_FLAGS+=(--disable-gpu)
+        GPU_MODE="software (--disable-gpu, IDE_GPU=on fallback)"
+        log "WARNUNG: IDE_GPU=on gesetzt, aber kein les-/schreibbares /dev/dri gefunden – falle auf Software-Rendering zurück."
+      fi
+      ;;
+    auto)
+      if has_accessible_gpu; then
+        GPU_MODE="hardware (/dev/dri, IDE_GPU=auto)"
+      else
+        EXTRA_FLAGS+=(--disable-gpu)
+        GPU_MODE="software (--disable-gpu, IDE_GPU=auto)"
+      fi
+      ;;
+    *)
+      EXTRA_FLAGS+=(--disable-gpu)
+      GPU_MODE="software (--disable-gpu, IDE_GPU=${IDE_GPU_MODE} unbekannt)"
+      log "HINWEIS: Unbekannter IDE_GPU-Wert '${IDE_GPU_MODE}' (erlaubt: off, auto, on) – nutze Software-Rendering."
+      ;;
+  esac
 fi
 
 # Wayland-Unterstützung (nur wenn explizit aktiviert)
@@ -119,6 +197,29 @@ if [ -d /dev/shm ]; then
     EXTRA_FLAGS+=(--disable-dev-shm-usage)
     log "Hinweis: /dev/shm ist nur ${SHM_MB} MB groß – aktiviere --disable-dev-shm-usage (empfohlen: --shm-size=2g)."
   fi
+fi
+
+# Reine CLI-Abfrageflags erkennen, damit Ausgabe im Terminal sichtbar bleibt
+is_cli_mode() {
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in
+      -v|--version|-h|--help|--status|--list-extensions|--install-extension|--uninstall-extension|--telemetry)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+if is_cli_mode "$@"; then
+  exec "${BIN}" \
+    --no-sandbox \
+    --password-store=basic \
+    --user-data-dir="${DATA_DIR}" \
+    --extensions-dir="${EXTENSIONS_DIR}" \
+    "${EXTRA_FLAGS[@]}" \
+    "$@"
 fi
 
 # Standardmäßig den konfigurierten Workspace öffnen, falls keine Ziele übergeben wurden

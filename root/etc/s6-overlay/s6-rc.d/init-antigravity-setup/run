@@ -8,6 +8,8 @@ log() {
 }
 
 WORKSPACE="${WORKSPACE_DIR:-/workspace}"
+CONFIG_HELPER="/usr/local/lib/antigravity/config-helper.py"
+PRODUCT_JSON="/usr/share/antigravity/resources/app/product.json"
 ABC_UID="$(id -u abc)"
 ABC_GID="$(id -g abc)"
 
@@ -22,9 +24,25 @@ ensure_dir() {
   fi
 }
 
+ensure_owner() {
+  local path="$1"
+  if [ -e "${path}" ] && [ "$(stat -c '%u:%g' "${path}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
+    chown "${ABC_UID}:${ABC_GID}" "${path}"
+  fi
+}
+
+# dataFolderName dynamisch aus product.json bestimmen (Fallback: .antigravity)
+DATA_FOLDER_NAME=".antigravity"
+if [ -f "${PRODUCT_JSON}" ] && command -v jq >/dev/null 2>&1; then
+  DETECTED_FOLDER="$(jq -r '.dataFolderName // empty' "${PRODUCT_JSON}" 2>/dev/null || true)"
+  if [ -n "${DETECTED_FOLDER}" ] && [[ "${DETECTED_FOLDER}" != */* ]]; then
+    DATA_FOLDER_NAME="${DETECTED_FOLDER}"
+  fi
+fi
+
 log "Prüfe persistente Verzeichnisstruktur unter /config..."
 PERSISTENT_DIRS=(
-  "/config/.antigravity"
+  "/config/${DATA_FOLDER_NAME}"
   "/config/antigravity-data"
   "/config/antigravity-data/User"
   "/config/antigravity-extensions"
@@ -74,47 +92,54 @@ if [ "${WORKSPACE}" != "/config/workspace" ] && [ ! -e "/config/workspace" ] && 
   chown -h "${ABC_UID}:${ABC_GID}" /config/workspace || true
 fi
 
-# argv.json für stabilen Keyring-/Password-Store-Betrieb sicherstellen
-ARGV_JSON="/config/.antigravity/argv.json"
-if [ ! -f "${ARGV_JSON}" ]; then
-  cp /defaults/antigravity/argv.json "${ARGV_JSON}"
-  log "Standard-argv.json nach ${ARGV_JSON} kopiert."
-elif ! grep -q '"password-store"' "${ARGV_JSON}" 2>/dev/null; then
-  TMP_ARGV="$(mktemp)"
-  if command -v jq >/dev/null 2>&1 && jq '. + {"password-store": "basic", "enable-crash-reporter": (.["enable-crash-reporter"] // false)}' "${ARGV_JSON}" >"${TMP_ARGV}" 2>/dev/null; then
-    mv "${TMP_ARGV}" "${ARGV_JSON}"
-    log "password-store=basic in bestehende ${ARGV_JSON} ergänzt."
-  else
-    rm -f "${TMP_ARGV}"
-    cp "${ARGV_JSON}" "${ARGV_JSON}.bak"
-    cp /defaults/antigravity/argv.json "${ARGV_JSON}"
-    log "Bestehende argv.json gesichert (${ARGV_JSON}.bak) und mit Vorlage ersetzt."
-  fi
-fi
-if [ "$(stat -c '%u:%g' "${ARGV_JSON}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
-  chown "${ABC_UID}:${ABC_GID}" "${ARGV_JSON}"
-fi
+# JSONC-sicherer Merge für argv.json und settings.json (bestehende Nutzerwerte bleiben erhalten)
+merge_managed_json() {
+  local target="$1"
+  local defaults="$2"
+  local keys="$3"
+  local label="$4"
 
-# settings.json mit window.dialogStyle="custom" gegen GTK-Ordnerdialog-Freezes sicherstellen
+  if [ ! -f "${target}" ]; then
+    cp "${defaults}" "${target}"
+    ensure_owner "${target}"
+    log "Standard-${label} nach ${target} kopiert."
+    return 0
+  fi
+
+  if [ -x "${CONFIG_HELPER}" ] && command -v python3 >/dev/null 2>&1; then
+    local result
+    if result="$(python3 "${CONFIG_HELPER}" merge-json "${target}" "${defaults}" --keys "${keys}" 2>&1)"; then
+      if [[ "${result}" == UPDATED:* ]]; then
+        log "${label} ergänzt (${result#UPDATED: }) in ${target}."
+      fi
+    else
+      log "WARNUNG: ${label} (${target}) konnte nicht automatisch aktualisiert werden: ${result}"
+    fi
+  else
+    log "WARNUNG: ${CONFIG_HELPER} oder python3 nicht verfügbar – überspringe Merge für ${target}."
+  fi
+
+  ensure_owner "${target}"
+  ensure_owner "${target}.bak"
+}
+
+# argv.json für stabilen Keyring-/Sandbox-Betrieb sicherstellen (dynamischer Pfad aus product.json)
+ARGV_JSON="/config/${DATA_FOLDER_NAME}/argv.json"
+merge_managed_json \
+  "${ARGV_JSON}" \
+  "/defaults/antigravity/argv.json" \
+  "password-store,enable-crash-reporter,disable-chromium-sandbox" \
+  "argv.json"
+
+# settings.json mit simpleDialog, custom dialogStyle & Watcher-Excludes gegen Freezes sicherstellen
 SETTINGS_JSON="/config/antigravity-data/User/settings.json"
-if [ ! -f "${SETTINGS_JSON}" ]; then
-  cp /defaults/antigravity/settings.json "${SETTINGS_JSON}"
-  log "Standard-settings.json (window.dialogStyle=custom) nach ${SETTINGS_JSON} kopiert."
-elif ! grep -q '"window.dialogStyle"' "${SETTINGS_JSON}" 2>/dev/null; then
-  TMP_SETTINGS="$(mktemp)"
-  if command -v jq >/dev/null 2>&1 && jq '. + {"window.dialogStyle": "custom"}' "${SETTINGS_JSON}" >"${TMP_SETTINGS}" 2>/dev/null; then
-    mv "${TMP_SETTINGS}" "${SETTINGS_JSON}"
-    log "window.dialogStyle=custom in bestehende ${SETTINGS_JSON} ergänzt."
-  else
-    rm -f "${TMP_SETTINGS}"
-    log "HINWEIS: Bestehende ${SETTINGS_JSON} konnte nicht automatisch ergänzt werden (evtl. JSONC-Kommentare). Bitte manuell \"window.dialogStyle\": \"custom\" setzen."
-  fi
-fi
-if [ -f "${SETTINGS_JSON}" ] && [ "$(stat -c '%u:%g' "${SETTINGS_JSON}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
-  chown "${ABC_UID}:${ABC_GID}" "${SETTINGS_JSON}"
-fi
+merge_managed_json \
+  "${SETTINGS_JSON}" \
+  "/defaults/antigravity/settings.json" \
+  "window.dialogStyle,files.simpleDialog.enable,window.openFoldersInNewWindow,window.openFilesInNewWindow,window.restoreWindows,window.titleBarStyle,search.followSymlinks,git.autoRepositoryDetection,files.watcherExclude" \
+  "settings.json"
 
-# Openbox-/labwc-Autostart & Menü pflegen (Migration alter Chrome-only-Defaults)
+# Openbox-/labwc-Autostart & Menü pflegen (Migration alter Chrome-only-Defaults & Menü-v2)
 migrate_desktop_config() {
   local conf_dir="$1"
   local def_autostart="$2"
@@ -147,18 +172,44 @@ migrate_desktop_config() {
     cp "${def_menu}" "${menu}"
     chown "${ABC_UID}:${ABC_GID}" "${menu}"
     log "Menü nach ${menu} kopiert."
-  elif ! grep -q "wrapped-antigravity" "${menu}" 2>/dev/null || ! grep -q "ide-reset-workspace" "${menu}" 2>/dev/null; then
+  elif ! grep -q "antigravity-menu-v2" "${menu}" 2>/dev/null || ! grep -q "wrapped-antigravity" "${menu}" 2>/dev/null || ! grep -q "ide-reset-workspace" "${menu}" 2>/dev/null; then
     cp "${menu}" "${menu}.bak"
     cp "${def_menu}" "${menu}"
     chown "${ABC_UID}:${ABC_GID}" "${menu}" "${menu}.bak"
-    log "Älteres Menü gesichert und auf aktuelle Antigravity-Einträge aktualisiert (${menu})."
+    log "Älteres Menü gesichert und auf aktuelle Antigravity-Einträge (v2) aktualisiert (${menu})."
   fi
 }
 
 migrate_desktop_config "/config/.config/openbox" "/defaults/autostart" "/defaults/menu.xml"
 migrate_desktop_config "/config/.config/labwc" "/defaults/autostart_wayland" "/defaults/menu_wayland.xml"
 
-# Shell-RC-Dateien für User abc idempotent mit /etc/profile.d/dev-env.sh verknüpfen
+# Openbox rc.xml mit Dialog-Regeln (layer above, zentriert, nicht maximiert, focusNew=yes) patchen
+OPENBOX_RC="/config/.config/openbox/rc.xml"
+if [ ! -f "${OPENBOX_RC}" ]; then
+  if [ -f /defaults/rc.xml ]; then
+    cp /defaults/rc.xml "${OPENBOX_RC}"
+    ensure_owner "${OPENBOX_RC}"
+    log "Openbox rc.xml aus /defaults/rc.xml nach ${OPENBOX_RC} kopiert."
+  elif [ -f /etc/xdg/openbox/rc.xml ]; then
+    cp /etc/xdg/openbox/rc.xml "${OPENBOX_RC}"
+    ensure_owner "${OPENBOX_RC}"
+    log "Openbox rc.xml aus /etc/xdg/openbox/rc.xml nach ${OPENBOX_RC} kopiert."
+  fi
+fi
+
+if [ -f "${OPENBOX_RC}" ] && [ -x "${CONFIG_HELPER}" ] && command -v python3 >/dev/null 2>&1; then
+  RC_RESULT="$(python3 "${CONFIG_HELPER}" patch-openbox-rc "${OPENBOX_RC}" 2>&1 || true)"
+  if [ "${RC_RESULT}" = "UPDATED" ]; then
+    log "Openbox Dialog-Regeln & focusNew=yes in ${OPENBOX_RC} ergänzt."
+  elif [ -n "${RC_RESULT}" ] && [ "${RC_RESULT}" != "UNCHANGED" ]; then
+    log "WARNUNG: Openbox rc.xml konnte nicht gepatcht werden: ${RC_RESULT}"
+  fi
+  ensure_owner "${OPENBOX_RC}"
+  ensure_owner "${OPENBOX_RC}.bak"
+fi
+
+# Login-Shell-Profil für User abc idempotent mit /etc/profile.d/dev-env.sh verknüpfen
+# (Interaktive Bash-Shells laden dev-env.sh bereits über /etc/bash.bashrc)
 ensure_shell_env_block() {
   local rc_file="$1"
   local start_marker="# >>> antigravity-dev-env >>>"
@@ -179,13 +230,46 @@ EOF
     log "Persistente dev-env-Einbindung in ${rc_file} ergänzt."
   fi
 
-  if [ "$(stat -c '%u:%g' "${rc_file}" 2>/dev/null || echo '')" != "${ABC_UID}:${ABC_GID}" ]; then
-    chown "${ABC_UID}:${ABC_GID}" "${rc_file}"
-  fi
+  ensure_owner "${rc_file}"
 }
 
-ensure_shell_env_block "/config/.bashrc"
 ensure_shell_env_block "/config/.profile"
+
+# Laufzeit-Diagnose: XDG_RUNTIME_DIR nicht auf /config (FUSE) belassen
+CURRENT_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
+if [ -f /run/s6/container_environment/XDG_RUNTIME_DIR ]; then
+  CURRENT_RUNTIME_DIR="$(cat /run/s6/container_environment/XDG_RUNTIME_DIR 2>/dev/null || true)"
+fi
+case "${CURRENT_RUNTIME_DIR}" in
+  /config|/config/*)
+    mkdir -p /tmp/runtime-abc
+    chmod 0700 /tmp/runtime-abc
+    chown "${ABC_UID}:${ABC_GID}" /tmp/runtime-abc
+    printf '%s' "/tmp/runtime-abc" >/run/s6/container_environment/XDG_RUNTIME_DIR
+    log "HINWEIS: XDG_RUNTIME_DIR lag unter /config (${CURRENT_RUNTIME_DIR}) – auf /tmp/runtime-abc umgestellt (IPC-Sockets)."
+    ;;
+esac
+
+# Laufzeit-Diagnose: FUSE-Dateisystem auf /config erkennen (Unraid shfs SQLite-/LevelDB-Risiko)
+if command -v findmnt >/dev/null 2>&1; then
+  CONFIG_FSTYPE="$(findmnt -no FSTYPE -T /config 2>/dev/null || true)"
+  case "${CONFIG_FSTYPE}" in
+    fuse*)
+      log "WARNUNG: /config liegt auf einem FUSE-Dateisystem (${CONFIG_FSTYPE}). SQLite/LevelDB-Locking auf Unraid shfs kann zu Hängern führen!"
+      log "WARNUNG: Empfehlung: Exclusive Share für appdata (Cache-only) aktivieren oder direkten Pool-Pfad mounten (z. B. /mnt/cache/appdata/antigravity)."
+      ;;
+  esac
+fi
+
+# Laufzeit-Diagnose: inotify-Limits prüfen (werden auf Unraid über UID 99 containerübergreifend geteilt)
+if [ -r /proc/sys/fs/inotify/max_user_watches ] && [ -r /proc/sys/fs/inotify/max_user_instances ]; then
+  INOTIFY_WATCHES="$(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/null || echo 0)"
+  INOTIFY_INSTANCES="$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 0)"
+  if [ "${INOTIFY_WATCHES:-0}" -lt 524288 ] || [ "${INOTIFY_INSTANCES:-0}" -lt 512 ]; then
+    log "WARNUNG: Niedrige Host-inotify-Limits erkannt (watches=${INOTIFY_WATCHES}, instances=${INOTIFY_INSTANCES})."
+    log "WARNUNG: Auf Unraid teilen sich alle Container mit UID 99 diese Limits – empfohlen: sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=1024."
+  fi
+fi
 
 # Tastaturlayout für Wayland/XKB in s6-Container-Umgebung bereitstellen
 if [ -n "${KEYBOARD_LAYOUT:-}" ]; then
